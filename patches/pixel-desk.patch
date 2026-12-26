@@ -10502,7 +10502,7 @@ index c44a04aeb..449762e27 100644
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
 diff --git a/src/privacy_mode/win_blur.rs b/src/privacy_mode/win_blur.rs
 new file mode 100644
-index 000000000..20e166185
+index 000000000..f55c9227f
 --- /dev/null
 +++ b/src/privacy_mode/win_blur.rs
 @@ -0,0 +1,1096 @@
@@ -10971,9 +10971,9 @@ index 000000000..20e166185
 +    use std::{ffi::CString, mem::size_of, ptr::null_mut};
 +    use winapi::{
 +        shared::{
-+            minwindef::{FALSE, LPARAM, LRESULT, TRUE, UINT, WPARAM},
++            minwindef::{BOOL, FALSE, LPARAM, LRESULT, TRUE, UINT, WPARAM},
 +            ntdef::NULL,
-+            windef::{HDC, HMONITOR, HWND, RECT},
++            windef::{HDC, HMONITOR, HWND, POINT, RECT, SIZE},
 +        },
 +        um::{
 +            libloaderapi::{GetModuleHandleA, GetModuleHandleW, GetProcAddress},

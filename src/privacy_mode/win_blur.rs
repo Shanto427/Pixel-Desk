@@ -463,9 +463,9 @@ mod overlay {
     use std::{ffi::CString, mem::size_of, ptr::null_mut};
     use winapi::{
         shared::{
-            minwindef::{FALSE, LPARAM, LRESULT, TRUE, UINT, WPARAM},
+            minwindef::{BOOL, FALSE, LPARAM, LRESULT, TRUE, UINT, WPARAM},
             ntdef::NULL,
-            windef::{HDC, HMONITOR, HWND, RECT},
+            windef::{HDC, HMONITOR, HWND, POINT, RECT, SIZE},
         },
         um::{
             libloaderapi::{GetModuleHandleA, GetModuleHandleW, GetProcAddress},
