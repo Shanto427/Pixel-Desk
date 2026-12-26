@@ -861,7 +861,7 @@ mod overlay {
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB;
             let mut bits: *mut std::ffi::c_void = null_mut();
-            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, NULL as _, 0);
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut std::ffi::c_void, NULL as _, 0);
             if bitmap.is_null() || bits.is_null() {
                 DeleteDC(mem_dc);
                 ReleaseDC(NULL as _, screen_dc);
@@ -893,7 +893,7 @@ mod overlay {
             SetBkMode(mem_dc, TRANSPARENT as i32);
             let wide: Vec<u16> = text.encode_utf16().collect();
             let mut size: SIZE = std::mem::zeroed();
-            GetTextExtentPoint32W(mem_dc, wide.as_ptr(), wide.len() as i32, &mut size);
+            GetTextExtentPoint32W(mem_dc, wide.as_ptr(), wide.len() as i32, &mut size as *mut SIZE);
             let mut rect = RECT {
                 left: center_x - canvas.width / 2,
                 top,
@@ -958,7 +958,7 @@ mod overlay {
             let old_font = SelectObject(mem_dc, font as _);
             let wide: Vec<u16> = text.encode_utf16().collect();
             let mut size: SIZE = std::mem::zeroed();
-            GetTextExtentPoint32W(mem_dc, wide.as_ptr(), wide.len() as i32, &mut size);
+            GetTextExtentPoint32W(mem_dc, wide.as_ptr(), wide.len() as i32, &mut size as *mut SIZE);
             SelectObject(mem_dc, old_font);
             DeleteObject(font as _);
             DeleteDC(mem_dc);
@@ -1058,7 +1058,7 @@ mod overlay {
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB;
             let mut bits: *mut std::ffi::c_void = null_mut();
-            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, NULL as _, 0);
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut std::ffi::c_void, NULL as _, 0);
             if !bitmap.is_null() && !bits.is_null() {
                 std::ptr::copy_nonoverlapping(
                     canvas.pixels.as_ptr(),
@@ -1084,7 +1084,7 @@ mod overlay {
                     AlphaFormat: AC_SRC_ALPHA,
                 };
                 UpdateLayeredWindow(
-                    hwnd, screen_dc, &dst, &size, mem_dc, &src, 0, &blend, ULW_ALPHA,
+                    hwnd, screen_dc, &dst as *const POINT as *mut POINT, &size as *const SIZE as *mut SIZE, mem_dc, &src as *const POINT as *mut POINT, 0, &blend as *const BLENDFUNCTION as *mut BLENDFUNCTION, ULW_ALPHA,
                 );
                 SelectObject(mem_dc, old_bitmap);
                 DeleteObject(bitmap as _);
