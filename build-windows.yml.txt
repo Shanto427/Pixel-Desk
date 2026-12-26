@@ -1,0 +1,365 @@
+# Pixel Desk — Windows x64 build.
+#
+# Adapted from upstream RustDesk's flutter-build.yml (windows x86_64 job),
+# bridge.yml (Flutter 3.22.3 bridge) and
+# third-party-RustDeskTempTopMostWindow.yml at upstream commit
+# 8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c. This repo stays small: CI checks
+# out upstream RustDesk at the pinned commit into ./rustdesk, applies
+# patches/*.patch, and builds the portable Windows EXE.
+#
+# Optional secrets (all optional; with none set the build behaves like
+# stock RustDesk ID + one-time password):
+#   PIXEL_DESK_PRESET_PASSWORD   preset permanent password (compile-time)
+#   PIXEL_DESK_ID_WHITELIST      comma-separated controller IDs allowed
+#   CODE_SIGNING_CERT_BASE64     base64 of an OV code-signing .pfx
+#   CODE_SIGNING_CERT_PASSWORD   password for that .pfx
+# WARNING: this repo is public. Actions artifacts of a public repo can be
+# downloaded by any logged-in GitHub user, and a compile-time preset
+# password can be extracted from the EXE. Only set the preset password
+# secret if you accept that. See README.md.
+name: Build Pixel Desk (Windows x64)
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "patches/**"
+      - "assets/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_COMMIT: "8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c"
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VERSION: "1.5.5"
+
+jobs:
+  generate-bridge:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: rustdesk
+    steps:
+      - name: Checkout Pixel Desk
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout upstream RustDesk (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          path: rustdesk
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Apply Pixel Desk patches
+        working-directory: .
+        shell: bash
+        run: |
+          for p in patches/*.patch; do
+            echo "Applying $p"
+            git -C rustdesk apply "../$p"
+          done
+          cp assets/pixel-web-logo.png rustdesk/res/pixel-web-logo.png
+
+      - name: Install prerequisites
+        run: |
+          sudo apt-get install ca-certificates -y
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            curl \
+            gcc \
+            git \
+            g++ \
+            libclang-dev \
+            libgtk-3-dev \
+            llvm-dev \
+            nasm \
+            ninja-build \
+            pkg-config \
+            wget
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-unknown-linux-gnu
+          components: "rustfmt"
+
+      # Bridge is generated with Flutter 3.22.3 on purpose (upstream does
+      # the same; the Windows build itself uses 3.24.5).
+      - name: Install flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.22.3"
+
+      - name: Install flutter rust bridge deps
+        shell: bash
+        run: |
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
+          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+          git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          pushd flutter && flutter pub get --enforce-lockfile && popd
+
+      - name: Run flutter rust bridge
+        run: |
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+
+      - name: Upload bridge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-artifact
+          path: |
+            rustdesk/src/bridge_generated.rs
+            rustdesk/src/bridge_generated.io.rs
+            rustdesk/flutter/lib/generated_bridge.dart
+            rustdesk/flutter/lib/generated_bridge.freezed.dart
+            rustdesk/flutter/macos/Runner/bridge_generated.h
+            rustdesk/flutter/ios/Runner/bridge_generated.h
+          if-no-files-found: error
+
+  build-topmost-window:
+    runs-on: windows-2022
+    steps:
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Download RustDeskTempTopMostWindow source
+        run: |
+          git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
+          cd RustDeskTempTopMostWindow
+          git checkout ecd8d6a139eee76845ea66423fb739af450fda90
+
+      - name: Build WindowInjection.dll
+        run: |
+          cd RustDeskTempTopMostWindow
+          msbuild WindowInjection/WindowInjection.vcxproj -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+
+      - name: Upload WindowInjection.dll
+        uses: actions/upload-artifact@v4
+        with:
+          name: topmostwindow-artifacts-x64
+          path: RustDeskTempTopMostWindow/WindowInjection/x64/Release/WindowInjection.dll
+          if-no-files-found: error
+
+  build-windows:
+    needs: [generate-bridge, build-topmost-window]
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: rustdesk
+    steps:
+      - name: Checkout Pixel Desk
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout upstream RustDesk (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          path: rustdesk
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Apply Pixel Desk patches
+        working-directory: .
+        shell: bash
+        run: |
+          for p in patches/*.patch; do
+            echo "Applying $p"
+            git -C rustdesk apply "../$p"
+          done
+          cp assets/pixel-web-logo.png rustdesk/res/pixel-web-logo.png
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-artifact
+          path: rustdesk
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Ensure unzip is available for Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      # https://github.com/flutter/flutter/issues/155685
+      - name: Replace engine with rustdesk custom flutter engine
+        run: |
+          flutter doctor -v
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          if [[ "3.24.5" == ${{ env.FLUTTER_VERSION }} ]]; then
+            git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+          fi
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: rustdesk/flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: "clear"
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet x64-windows-static \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+
+      - name: Build Pixel Desk
+        # Preset password / whitelist are compile-time only and strictly
+        # optional: empty secrets mean stock ID + one-time password flow.
+        env:
+          PIXEL_DESK_PRESET_PASSWORD: ${{ secrets.PIXEL_DESK_PRESET_PASSWORD }}
+          PIXEL_DESK_ID_WHITELIST: ${{ secrets.PIXEL_DESK_ID_WHITELIST }}
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+
+          # Virtual display driver (usbmmidd)
+          Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+          if ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51') { throw 'usbmmidd_v2.zip: SHA-256 mismatch' }
+          Expand-Archive usbmmidd_v2.zip -DestinationPath .
+          Remove-Item -Path usbmmidd_v2\Win32 -Recurse
+          Remove-Item -Path "usbmmidd_v2\deviceinstaller64.exe", "usbmmidd_v2\deviceinstaller.exe", "usbmmidd_v2\usbmmidd.bat"
+          mv -Force .\usbmmidd_v2 ./rustdesk
+
+          # Printer driver
+          try {
+            $checksum_driver = 'c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5'
+            $checksum_adapter = 'e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781'
+            $baseUrl = 'https://github.com/rustdesk/hbb_common/releases/download/driver'
+            Invoke-WebRequest -Uri "$baseUrl/rustdesk_printer_driver_v4-1.4.zip" -OutFile rustdesk_printer_driver_v4-1.4.zip
+            Invoke-WebRequest -Uri "$baseUrl/printer_driver_adapter.zip" -OutFile printer_driver_adapter.zip
+            $downloadsum_driver = Get-FileHash -Path rustdesk_printer_driver_v4-1.4.zip -Algorithm SHA256
+            $downloadsum_adapter = Get-FileHash -Path printer_driver_adapter.zip -Algorithm SHA256
+            if ($checksum_driver -eq $downloadsum_driver.Hash -and $checksum_adapter -eq $downloadsum_adapter.Hash) {
+                Expand-Archive rustdesk_printer_driver_v4-1.4.zip -DestinationPath .
+                mkdir ./rustdesk/drivers
+                Move-Item -Force ".\rustdesk_printer_driver_v4-1.4" ./rustdesk/drivers/RustDeskPrinterDriver
+                Expand-Archive printer_driver_adapter.zip -DestinationPath .
+                Move-Item -Force ".\printer_driver_adapter.dll" ./rustdesk/printer_driver_adapter.dll
+            } else {
+                Write-Output "::error::printer driver SHA-256 mismatch"
+                exit 1
+            }
+          } catch {
+              Write-Host "Ignore the printer driver error."
+          }
+
+      # WindowInjection.dll must sit next to rustdesk.exe, otherwise the
+      # fallback privacy modes silently do not engage.
+      - name: Download RustDeskTempTopMostWindow artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: topmostwindow-artifacts-x64
+          path: rustdesk/rustdesk
+
+      - name: Verify bundle contents
+        shell: bash
+        run: |
+          ls -la ./rustdesk
+          test -f ./rustdesk/rustdesk.exe
+          test -f ./rustdesk/WindowInjection.dll
+
+      - name: Build self-extracted executable
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install --only-binary=:all: --require-hashes -r ../../.github/requirements/portable-pack.txt
+          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          popd
+          mkdir -p ./SignOutput
+          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/Pixel-Desk-${{ env.VERSION }}-x86_64.exe
+          ls -la ./SignOutput
+
+      # Optional code signing: runs only when the signing secrets are set,
+      # never fails the build when they are absent. Signs the final
+      # portable EXE (the file SmartScreen evaluates).
+      - name: Sign Pixel Desk EXE (optional)
+        if: ${{ secrets.CODE_SIGNING_CERT_BASE64 != '' }}
+        env:
+          CODE_SIGNING_CERT_BASE64: ${{ secrets.CODE_SIGNING_CERT_BASE64 }}
+          CODE_SIGNING_CERT_PASSWORD: ${{ secrets.CODE_SIGNING_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "codesigning.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CODE_SIGNING_CERT_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+            /f $pfx /p $env:CODE_SIGNING_CERT_PASSWORD `
+            "./SignOutput/Pixel-Desk-${{ env.VERSION }}-x86_64.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item $pfx -Force
+
+      - name: Upload Pixel Desk EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pixel-Desk-windows-x86_64
+          path: rustdesk/SignOutput/Pixel-Desk-${{ env.VERSION }}-x86_64.exe
+          if-no-files-found: error

@@ -1,0 +1,55 @@
+name: Import full Pixel Desk source
+
+# One-time (re-runnable) import: clones upstream RustDesk at the pinned
+# commit, applies the Pixel Desk patch, and commits the complete modified
+# source tree into this repository (branch: main), so the repo contains
+# the full source, not only the patch.
+# Upstream .github/workflows are excluded because the Actions token may
+# not write workflow files; our own build workflow stays untouched.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Pixel Desk repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Clone upstream RustDesk (pinned) and apply patch
+        run: |
+          git clone https://github.com/rustdesk/rustdesk upstream
+          cd upstream
+          git checkout 8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c
+          git apply ../patches/pixel-desk.patch
+          cd ..
+          # Copy the full modified tree over this repo, keeping our
+          # workflow, patch, README additions and git history.
+          rsync -a --delete \
+            --exclude '.git' \
+            --exclude '.github/workflows' \
+            --exclude 'upstream' \
+            --exclude 'patches' \
+            --exclude 'scripts' \
+            --exclude 'README.md' \
+            upstream/ ./
+          rm -rf upstream
+          git status --short | head -50
+
+      - name: Commit full source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Pixel Desk: full modified RustDesk source (upstream 8fb3cfc + pixel-desk.patch)"
+          git push origin HEAD:main
