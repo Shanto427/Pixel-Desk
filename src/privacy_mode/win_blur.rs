@@ -861,7 +861,7 @@ mod overlay {
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB;
             let mut bits: *mut std::ffi::c_void = null_mut();
-            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut std::ffi::c_void, NULL as _, 0);
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut winapi::ctypes::c_void, NULL as _, 0);
             if bitmap.is_null() || bits.is_null() {
                 DeleteDC(mem_dc);
                 ReleaseDC(NULL as _, screen_dc);
@@ -1058,7 +1058,7 @@ mod overlay {
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB;
             let mut bits: *mut std::ffi::c_void = null_mut();
-            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut std::ffi::c_void, NULL as _, 0);
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut winapi::ctypes::c_void, NULL as _, 0);
             if !bitmap.is_null() && !bits.is_null() {
                 std::ptr::copy_nonoverlapping(
                     canvas.pixels.as_ptr(),
