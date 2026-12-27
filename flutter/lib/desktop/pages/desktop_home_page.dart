@@ -399,7 +399,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final model = gFFI.serverModel;
     return Padding(
       padding: const EdgeInsets.only(left: 20.0, right: 16, top: 4, bottom: 8),
-      child: ElevatedButton.icon(
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: MyTheme.accent,
+          side: const BorderSide(color: MyTheme.accent),
+          backgroundColor: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
         icon: const Icon(Icons.copy_all_rounded, size: 18),
         label: Text(translate('Copy ID & Password')),
         onPressed: () {
@@ -655,8 +662,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: [
-                  Color.fromARGB(255, 226, 66, 188),
-                  Color.fromARGB(255, 244, 114, 124),
+                  Color(0xFF4F46E5) // Pixel Desk indigo,
+                  Color(0xFF7C3AED) // Pixel Desk violet,
                 ],
               )),
               padding: EdgeInsets.all(20),

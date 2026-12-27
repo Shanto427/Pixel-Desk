@@ -250,9 +250,9 @@ class MyTheme {
   MyTheme._();
 
   static const Color grayBg = Color(0xFFF2F4F8); // Pixel Desk
-  static const Color accent = Color(0xFF2563EB); // Pixel Desk indigo
-  static const Color accent50 = Color(0x772563EB);
-  static const Color accent80 = Color(0xAA2563EB);
+  static const Color accent = Color(0xFF4F46E5); // Pixel Desk indigo
+  static const Color accent50 = Color(0x774F46E5);
+  static const Color accent80 = Color(0xAA4F46E5);
   static const Color canvasColor = Color(0xFF0B1226);
   static const Color border = Color(0xFFCCCCCC);
   static const Color idColor = Color(0xFF0EA5A4); // Pixel Desk teal
