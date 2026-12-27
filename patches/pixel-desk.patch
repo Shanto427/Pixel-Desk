@@ -10502,7 +10502,7 @@ index c44a04aeb..449762e27 100644
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
 diff --git a/src/privacy_mode/win_blur.rs b/src/privacy_mode/win_blur.rs
 new file mode 100644
-index 000000000..bbfee1d81
+index 000000000..dc4bafffc
 --- /dev/null
 +++ b/src/privacy_mode/win_blur.rs
 @@ -0,0 +1,1096 @@
@@ -11368,8 +11368,8 @@ index 000000000..bbfee1d81
 +            bmi.bmiHeader.biPlanes = 1;
 +            bmi.bmiHeader.biBitCount = 32;
 +            bmi.bmiHeader.biCompression = BI_RGB;
-+            let mut bits: *mut std::ffi::c_void = null_mut();
-+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut winapi::ctypes::c_void, NULL as _, 0);
++            let mut bits: *mut winapi::ctypes::c_void = null_mut();
++            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, NULL as _, 0);
 +            if bitmap.is_null() || bits.is_null() {
 +                DeleteDC(mem_dc);
 +                ReleaseDC(NULL as _, screen_dc);
@@ -11565,8 +11565,8 @@ index 000000000..bbfee1d81
 +            bmi.bmiHeader.biPlanes = 1;
 +            bmi.bmiHeader.biBitCount = 32;
 +            bmi.bmiHeader.biCompression = BI_RGB;
-+            let mut bits: *mut std::ffi::c_void = null_mut();
-+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits as *mut *mut winapi::ctypes::c_void, NULL as _, 0);
++            let mut bits: *mut winapi::ctypes::c_void = null_mut();
++            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, NULL as _, 0);
 +            if !bitmap.is_null() && !bits.is_null() {
 +                std::ptr::copy_nonoverlapping(
 +                    canvas.pixels.as_ptr(),
