@@ -324,8 +324,8 @@ jobs:
         run: |
           ls -la ./rustdesk
           mv ./rustdesk/rustdesk.exe ./rustdesk/PixelDesk.exe
-        test -f ./rustdesk/PixelDesk.exe
-          test -f ./rustdesk/WindowInjection.dll
+            test -f ./rustdesk/PixelDesk.exe
+            test -f ./rustdesk/WindowInjection.dll
 
       - name: Build self-extracted executable
         shell: bash
