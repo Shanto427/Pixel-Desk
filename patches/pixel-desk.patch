@@ -148,7 +148,7 @@ index 4a4cc4448..c76053098 100644
      'privacy_mode_impl_exclude_from_capture';
  
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..5bc53a280 100644
+index e7029baa5..236186250 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
 @@ -5,6 +5,8 @@ import 'dart:convert';
