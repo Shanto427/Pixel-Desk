@@ -2590,6 +2590,9 @@ fn apply_pixel_desk_defaults() {
             keys::OPTION_ENABLE_FILE_COPY_PASTE.to_owned(),
             "Y".to_owned(),
         );
+        // Always fit the whole client screen into the controller window,
+        // whatever size the window is (adaptive scaling).
+        overwrite_display.insert("view_style".to_owned(), "adaptive".to_owned());
     }
 
     // Two-way voice: auto-accept voice calls from the authenticated

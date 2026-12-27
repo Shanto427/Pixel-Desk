@@ -9658,10 +9658,10 @@ zDel8XUS*s7ee=b#77MH7@4WmS@WX}0_>Rusc{$q^z79MVDUyXMeC!|zf9G|$A;#*q
 O@Sg}4xo~EP*#80bVj{T!
 
 diff --git a/src/common.rs b/src/common.rs
-index d974f58c9..e5e12c70e 100644
+index d974f58c9..23084bec4 100644
 --- a/src/common.rs
 +++ b/src/common.rs
-@@ -2534,7 +2534,117 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
+@@ -2534,7 +2534,120 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
      ThrottledInterval::new(i)
  }
  
@@ -9721,6 +9721,9 @@ index d974f58c9..e5e12c70e 100644
 +            keys::OPTION_ENABLE_FILE_COPY_PASTE.to_owned(),
 +            "Y".to_owned(),
 +        );
++        // Always fit the whole client screen into the controller window,
++        // whatever size the window is (adaptive scaling).
++        overwrite_display.insert("view_style".to_owned(), "adaptive".to_owned());
 +    }
 +
 +    // Two-way voice: auto-accept voice calls from the authenticated
