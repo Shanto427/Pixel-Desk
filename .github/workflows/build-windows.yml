@@ -335,7 +335,7 @@ jobs:
           python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
           popd
           mkdir -p ./SignOutput
-          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/Pixel-Desk-${{ env.VERSION }}-x86_64.exe
+          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/Pixel-Desk-${{ env.VERSION }}-install.exe
           ls -la ./SignOutput
 
       # Optional code signing: runs only when the signing secrets are set,
@@ -354,7 +354,7 @@ jobs:
           if (-not $signtool) { throw "signtool.exe not found" }
           & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
             /f $pfx /p $env:CODE_SIGNING_CERT_PASSWORD `
-            "./SignOutput/Pixel-Desk-${{ env.VERSION }}-x86_64.exe"
+            "./SignOutput/Pixel-Desk-${{ env.VERSION }}-install.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item $pfx -Force
 
@@ -362,5 +362,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Pixel-Desk-windows-x86_64
-          path: rustdesk/SignOutput/Pixel-Desk-${{ env.VERSION }}-x86_64.exe
+          path: rustdesk/SignOutput/Pixel-Desk-${{ env.VERSION }}-install.exe
           if-no-files-found: error
