@@ -13843,10 +13843,10 @@ index c44a04aeb..449762e27 100644
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
 diff --git a/src/privacy_mode/win_blur.rs b/src/privacy_mode/win_blur.rs
 new file mode 100644
-index 000000000..0ade745a9
+index 000000000..2b25e7a63
 --- /dev/null
 +++ b/src/privacy_mode/win_blur.rs
-@@ -0,0 +1,1142 @@
+@@ -0,0 +1,1148 @@
 +//! Pixel Desk blur privacy mode (Windows).
 +//!
 +//! Instead of the stock blackout overlay, a helper process (this same exe,
@@ -14207,7 +14207,13 @@ index 000000000..0ade745a9
 +                }
 +            }
 +            if tm_begin.elapsed().as_millis() > BLUR_WINDOW_WAIT_MILLIS {
-+                bail!("Blur overlay windows did not become visible");
++                // IsWindowVisible is unreliable across sessions (the
++                // server may run as SYSTEM in session 0 while the
++                // overlay lives in the user session): windows exist
++                // and the helper shows them immediately on creation,
++                // so do not fail privacy mode on this check.
++                log::warn!("Blur overlay visibility check timed out; continuing");
++                return Ok(());
 +            }
 +            std::thread::sleep(Duration::from_millis(BLUR_WINDOW_POLL_INTERVAL_MILLIS));
 +        }

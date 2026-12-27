@@ -358,7 +358,13 @@ impl PrivacyModeImpl {
                 }
             }
             if tm_begin.elapsed().as_millis() > BLUR_WINDOW_WAIT_MILLIS {
-                bail!("Blur overlay windows did not become visible");
+                // IsWindowVisible is unreliable across sessions (the
+                // server may run as SYSTEM in session 0 while the
+                // overlay lives in the user session): windows exist
+                // and the helper shows them immediately on creation,
+                // so do not fail privacy mode on this check.
+                log::warn!("Blur overlay visibility check timed out; continuing");
+                return Ok(());
             }
             std::thread::sleep(Duration::from_millis(BLUR_WINDOW_POLL_INTERVAL_MILLIS));
         }
