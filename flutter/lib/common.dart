@@ -249,7 +249,7 @@ class ColorThemeExtension extends ThemeExtension<ColorThemeExtension> {
 class MyTheme {
   MyTheme._();
 
-  static const Color grayBg = Color(0xFFEEF2FA); // Pixel Desk
+  static const Color grayBg = Color(0xFFF2F4F8); // Pixel Desk
   static const Color accent = Color(0xFF2563EB); // Pixel Desk indigo
   static const Color accent50 = Color(0x772563EB);
   static const Color accent80 = Color(0xAA2563EB);
@@ -473,8 +473,8 @@ class MyTheme {
     useMaterial3: false,
     brightness: Brightness.dark,
     hoverColor: Color.fromARGB(255, 45, 46, 53),
-    scaffoldBackgroundColor: Color(0xFF0B1226),
-    dialogBackgroundColor: Color(0xFF0F1B36),
+    scaffoldBackgroundColor: Color(0xFF14181F),
+    dialogBackgroundColor: Color(0xFF1A1F28),
     appBarTheme: AppBarTheme(
       shadowColor: Colors.transparent,
     ),
@@ -491,7 +491,7 @@ class MyTheme {
     scrollbarTheme: scrollbarThemeDark,
     inputDecorationTheme: (isDesktop || isWebDesktop)
         ? InputDecorationTheme(
-            fillColor: Color(0xFF111C36),
+            fillColor: Color(0xFF20262F),
             filled: true,
             isDense: true,
             border: OutlineInputBorder(
@@ -510,7 +510,7 @@ class MyTheme {
         color: accent80,
       ),
     ),
-    cardColor: Color(0xFF111C36),
+    cardColor: Color(0xFF20262F),
     visualDensity: VisualDensity.adaptivePlatformDensity,
     tabBarTheme: const TabBarTheme(
       labelColor: Colors.white70,
@@ -544,7 +544,7 @@ class MyTheme {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        backgroundColor: Color(0xFF111C36),
+        backgroundColor: Color(0xFF20262F),
         side: BorderSide(color: Colors.white12, width: 0.5),
         disabledForegroundColor: Colors.white70,
         foregroundColor: Colors.white70,
@@ -563,7 +563,7 @@ class MyTheme {
     colorScheme: ColorScheme.dark(
       primary: Colors.blue,
       secondary: accent,
-      background: Color(0xFF111C36),
+      background: Color(0xFF20262F),
     ),
     popupMenuTheme: PopupMenuThemeData(
         shape: RoundedRectangleBorder(

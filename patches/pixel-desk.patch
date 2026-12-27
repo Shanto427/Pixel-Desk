@@ -39,7 +39,7 @@ index a1a3db3ab..ce3195a14 100644
  [target.'cfg(target_os="windows")'.build-dependencies]
  winres = "0.1"
 diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
-index b7a47a7a2..53c9147e9 100644
+index b7a47a7a2..71c51d57e 100644
 --- a/flutter/lib/common.dart
 +++ b/flutter/lib/common.dart
 @@ -249,17 +249,17 @@ class ColorThemeExtension extends ThemeExtension<ColorThemeExtension> {
@@ -51,7 +51,7 @@ index b7a47a7a2..53c9147e9 100644
 -  static const Color accent50 = Color(0x770071FF);
 -  static const Color accent80 = Color(0xAA0071FF);
 -  static const Color canvasColor = Color(0xFF212121);
-+  static const Color grayBg = Color(0xFFEEF2FA); // Pixel Desk
++  static const Color grayBg = Color(0xFFF2F4F8); // Pixel Desk
 +  static const Color accent = Color(0xFF2563EB); // Pixel Desk indigo
 +  static const Color accent50 = Color(0x772563EB);
 +  static const Color accent80 = Color(0xAA2563EB);
@@ -82,8 +82,8 @@ index b7a47a7a2..53c9147e9 100644
      hoverColor: Color.fromARGB(255, 45, 46, 53),
 -    scaffoldBackgroundColor: Color(0xFF18191E),
 -    dialogBackgroundColor: Color(0xFF18191E),
-+    scaffoldBackgroundColor: Color(0xFF0B1226),
-+    dialogBackgroundColor: Color(0xFF0F1B36),
++    scaffoldBackgroundColor: Color(0xFF14181F),
++    dialogBackgroundColor: Color(0xFF1A1F28),
      appBarTheme: AppBarTheme(
        shadowColor: Colors.transparent,
      ),
@@ -92,7 +92,7 @@ index b7a47a7a2..53c9147e9 100644
      inputDecorationTheme: (isDesktop || isWebDesktop)
          ? InputDecorationTheme(
 -            fillColor: Color(0xFF24252B),
-+            fillColor: Color(0xFF111C36),
++            fillColor: Color(0xFF20262F),
              filled: true,
              isDense: true,
              border: OutlineInputBorder(
@@ -101,7 +101,7 @@ index b7a47a7a2..53c9147e9 100644
        ),
      ),
 -    cardColor: Color(0xFF24252B),
-+    cardColor: Color(0xFF111C36),
++    cardColor: Color(0xFF20262F),
      visualDensity: VisualDensity.adaptivePlatformDensity,
      tabBarTheme: const TabBarTheme(
        labelColor: Colors.white70,
@@ -110,7 +110,7 @@ index b7a47a7a2..53c9147e9 100644
      outlinedButtonTheme: OutlinedButtonThemeData(
        style: OutlinedButton.styleFrom(
 -        backgroundColor: Color(0xFF24252B),
-+        backgroundColor: Color(0xFF111C36),
++        backgroundColor: Color(0xFF20262F),
          side: BorderSide(color: Colors.white12, width: 0.5),
          disabledForegroundColor: Colors.white70,
          foregroundColor: Colors.white70,
@@ -119,7 +119,7 @@ index b7a47a7a2..53c9147e9 100644
        primary: Colors.blue,
        secondary: accent,
 -      background: Color(0xFF24252B),
-+      background: Color(0xFF111C36),
++      background: Color(0xFF20262F),
      ),
      popupMenuTheme: PopupMenuThemeData(
          shape: RoundedRectangleBorder(
