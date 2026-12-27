@@ -207,13 +207,21 @@ impl PrivacyModeImpl {
         let exe = exe_file.to_string_lossy().to_string();
         let cmdline = format!("\"{}\" {}", exe, BLUR_OVERLAY_ARG);
         let app_utf16: Vec<u16> = exe.encode_utf16().chain(Some(0).into_iter()).collect();
+        // The overlay must live on the interactive desktop. Without an
+        // explicit desktop, a helper spawned from the SYSTEM service
+        // lands on a non-interactive desktop: its windows exist but
+        // never become visible to the client.
+        let mut desktop_utf16: Vec<u16> = "WinSta0\\Default"
+            .encode_utf16()
+            .chain(Some(0).into_iter())
+            .collect();
         let mut cmd_utf16: Vec<u16> = cmdline.encode_utf16().chain(Some(0).into_iter()).collect();
 
         unsafe {
             let mut start_info = STARTUPINFOW {
                 cb: size_of::<STARTUPINFOW>() as _,
                 lpReserved: NULL as _,
-                lpDesktop: NULL as _,
+                lpDesktop: desktop_utf16.as_mut_ptr(),
                 lpTitle: NULL as _,
                 dwX: 0,
                 dwY: 0,
