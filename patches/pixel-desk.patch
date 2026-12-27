@@ -9621,10 +9621,10 @@ zDel8XUS*s7ee=b#77MH7@4WmS@WX}0_>Rusc{$q^z79MVDUyXMeC!|zf9G|$A;#*q
 O@Sg}4xo~EP*#80bVj{T!
 
 diff --git a/src/common.rs b/src/common.rs
-index d974f58c9..bf93fd8f1 100644
+index d974f58c9..e5e12c70e 100644
 --- a/src/common.rs
 +++ b/src/common.rs
-@@ -2534,7 +2534,115 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
+@@ -2534,7 +2534,117 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
      ThrottledInterval::new(i)
  }
  
@@ -9638,7 +9638,9 @@ index d974f58c9..bf93fd8f1 100644
 +/// password shown in the app, and the controller connects with those.
 +/// Values are never logged.
 +fn apply_pixel_desk_defaults() {
-+    *config::APP_NAME.write().unwrap() = "Pixel Desk".to_owned();
++    // Internal app name must have no space: the Windows installer rejects
++    // names with spaces. Display/product branding stays "Pixel Desk".
++    *config::APP_NAME.write().unwrap() = "PixelDesk".to_owned();
 +
 +    // All work permissions on by default, so the controller can start
 +    // working right after the ID + password connect, with no per-session

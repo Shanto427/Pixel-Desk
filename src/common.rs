@@ -2544,7 +2544,9 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 /// password shown in the app, and the controller connects with those.
 /// Values are never logged.
 fn apply_pixel_desk_defaults() {
-    *config::APP_NAME.write().unwrap() = "Pixel Desk".to_owned();
+    // Internal app name must have no space: the Windows installer rejects
+    // names with spaces. Display/product branding stays "Pixel Desk".
+    *config::APP_NAME.write().unwrap() = "PixelDesk".to_owned();
 
     // All work permissions on by default, so the controller can start
     // working right after the ID + password connect, with no per-session
