@@ -559,7 +559,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                     onPressed: () {
                       onConnect();
                     },
-                    child: Text(translate("Connect")),
+                    child: Text(translate("Connect"), maxLines: 1, style: const TextStyle(height: 1.0)),
                   ),
                 ),
                 const SizedBox(width: 8),

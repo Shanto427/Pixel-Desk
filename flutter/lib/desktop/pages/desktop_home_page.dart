@@ -83,14 +83,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final isOutgoingOnly = bind.isOutgoingOnly();
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
-        Align(
-          alignment: Alignment.center,
-          child: loadPowered(context),
+      // Pixel Desk branding: Pixel Web logo top-left of sidebar.
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 16, 6),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: loadLogo(),
         ),
-      Align(
-        alignment: Alignment.center,
-        child: loadLogo(),
       ),
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),
@@ -134,7 +133,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Container(
-        width: isIncomingOnly ? 280.0 : 200.0,
+        width: isIncomingOnly ? 280.0 : 260.0,
         color: Theme.of(context).colorScheme.background,
         child: Stack(
           children: [
@@ -402,7 +401,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final model = gFFI.serverModel;
     return Padding(
       padding: const EdgeInsets.only(left: 20.0, right: 16, top: 4, bottom: 8),
-      child: OutlinedButton.icon(
+      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
         style: OutlinedButton.styleFrom(
           foregroundColor: MyTheme.accent,
           side: const BorderSide(color: MyTheme.accent),
@@ -411,14 +410,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
         icon: const Icon(Icons.copy_all_rounded, size: 18),
-        label: Text(translate('Copy ID & Password')),
+        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('Copy ID & Password'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
         onPressed: () {
           Clipboard.setData(ClipboardData(
               text:
                   'ID: ${model.serverId.text}\nPassword: ${model.serverPasswd.text}'));
           showToast(translate('Copied'));
         },
-      ),
+      )),
     );
   }
 
@@ -426,11 +425,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   buildProfileButton(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
-      child: OutlinedButton.icon(
+      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(alignment: Alignment.center),
         icon: const Icon(Icons.account_circle_outlined, size: 18),
-        label: Text(translate('My Profile')),
+        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('My Profile'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
         onPressed: () => _showProfileDialog(context),
-      ),
+      )),
     );
   }
 

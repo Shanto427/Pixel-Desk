@@ -147,8 +147,21 @@ index 4a4cc4448..c76053098 100644
  const String kPrivacyModeImplExcludeFromCapture =
      'privacy_mode_impl_exclude_from_capture';
  
+diff --git a/flutter/lib/desktop/pages/connection_page.dart b/flutter/lib/desktop/pages/connection_page.dart
+index d5facfa15..a5765ed41 100644
+--- a/flutter/lib/desktop/pages/connection_page.dart
++++ b/flutter/lib/desktop/pages/connection_page.dart
+@@ -559,7 +559,7 @@ class _ConnectionPageState extends State<ConnectionPage>
+                     onPressed: () {
+                       onConnect();
+                     },
+-                    child: Text(translate("Connect")),
++                    child: Text(translate("Connect"), maxLines: 1, style: const TextStyle(height: 1.0)),
+                   ),
+                 ),
+                 const SizedBox(width: 8),
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..236186250 100644
+index e7029baa5..73ac42d18 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
 @@ -5,6 +5,8 @@ import 'dart:convert';
@@ -169,7 +182,25 @@ index e7029baa5..236186250 100644
  
  class _DesktopHomePageState extends State<DesktopHomePage>
      with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
-@@ -93,6 +95,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -81,18 +83,19 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+     final isOutgoingOnly = bind.isOutgoingOnly();
+     final children = <Widget>[
+       if (!isOutgoingOnly) buildPresetPasswordWarning(),
+-      if (bind.isCustomClient())
+-        Align(
+-          alignment: Alignment.center,
+-          child: loadPowered(context),
++      // Pixel Desk branding: Pixel Web logo top-left of sidebar.
++      Padding(
++        padding: const EdgeInsets.fromLTRB(20, 18, 16, 6),
++        child: Align(
++          alignment: Alignment.centerLeft,
++          child: loadLogo(),
+         ),
+-      Align(
+-        alignment: Alignment.center,
+-        child: loadLogo(),
+       ),
        buildTip(context),
        if (!isOutgoingOnly) buildIDBoard(context),
        if (!isOutgoingOnly) buildPasswordBoard(context),
@@ -178,7 +209,16 @@ index e7029baa5..236186250 100644
        FutureBuilder<Widget>(
          future: Future.value(
              Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
-@@ -196,8 +200,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -130,7 +133,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+     return ChangeNotifierProvider.value(
+       value: gFFI.serverModel,
+       child: Container(
+-        width: isIncomingOnly ? 280.0 : 200.0,
++        width: isIncomingOnly ? 280.0 : 260.0,
+         color: Theme.of(context).colorScheme.background,
+         child: Stack(
+           children: [
+@@ -196,8 +199,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -191,7 +231,7 @@ index e7029baa5..236186250 100644
            ).marginOnly(top: 5),
            Expanded(
              child: Padding(
-@@ -241,6 +247,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -241,6 +246,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                          ),
                          style: TextStyle(
                            fontSize: 22,
@@ -200,7 +240,7 @@ index e7029baa5..236186250 100644
                          ),
                        ).workaroundFreezeLinuxMint(),
                      ),
-@@ -302,9 +310,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -302,9 +309,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -214,7 +254,7 @@ index e7029baa5..236186250 100644
            ),
            Expanded(
              child: Padding(
-@@ -337,7 +347,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -337,7 +346,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                contentPadding:
                                    EdgeInsets.only(top: 14, bottom: 10),
                              ),
@@ -223,7 +263,7 @@ index e7029baa5..236186250 100644
                            ).workaroundFreezeLinuxMint(),
                          ),
                        ),
-@@ -387,6 +397,126 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -387,6 +396,127 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      );
    }
  
@@ -232,7 +272,7 @@ index e7029baa5..236186250 100644
 +    final model = gFFI.serverModel;
 +    return Padding(
 +      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 4, bottom: 8),
-+      child: OutlinedButton.icon(
++      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
 +        style: OutlinedButton.styleFrom(
 +          foregroundColor: MyTheme.accent,
 +          side: const BorderSide(color: MyTheme.accent),
@@ -241,14 +281,14 @@ index e7029baa5..236186250 100644
 +              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
 +        ),
 +        icon: const Icon(Icons.copy_all_rounded, size: 18),
-+        label: Text(translate('Copy ID & Password')),
++        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('Copy ID & Password'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
 +        onPressed: () {
 +          Clipboard.setData(ClipboardData(
 +              text:
 +                  'ID: ${model.serverId.text}\nPassword: ${model.serverPasswd.text}'));
 +          showToast(translate('Copied'));
 +        },
-+      ),
++      )),
 +    );
 +  }
 +
@@ -256,11 +296,12 @@ index e7029baa5..236186250 100644
 +  buildProfileButton(BuildContext context) {
 +    return Padding(
 +      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
-+      child: OutlinedButton.icon(
++      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
++        style: OutlinedButton.styleFrom(alignment: Alignment.center),
 +        icon: const Icon(Icons.account_circle_outlined, size: 18),
-+        label: Text(translate('My Profile')),
++        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('My Profile'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
 +        onPressed: () => _showProfileDialog(context),
-+      ),
++      )),
 +    );
 +  }
 +
