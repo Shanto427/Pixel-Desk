@@ -1,19 +1,72 @@
-# Pixel Desk
+<div align="center">
 
-Pixel Desk is a customized build of the open-source [RustDesk](https://github.com/rustdesk/rustdesk)
-remote-desktop app, made for Pixel Web's client-support work. It uses the
-public RustDesk rendezvous/relay servers (no custom server).
+<img src="docs/assets/header.svg" alt="Pixel Desk — Secure Remote Support by Pixel Web" width="100%"/>
 
-This repository stays small on purpose: it contains only the customization
-patch, brand assets, and a GitHub Actions workflow. CI checks out upstream
-RustDesk at a pinned commit, applies the patch, and builds the Windows x64
-portable EXE.
+<br/>
 
-- Upstream: rustdesk/rustdesk @ `8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c`
-- License: AGPL-3.0 (same as RustDesk). The patch in `patches/` is the
-  complete corresponding source change; upstream source is public.
+[![Build](https://img.shields.io/github/actions/workflow/status/Shanto427/Pixel-Desk/build-windows.yml?branch=main&style=for-the-badge&label=Windows%20Build&color=4F46E5)](https://github.com/Shanto427/Pixel-Desk/actions)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-7C3AED?style=for-the-badge&logo=windows&logoColor=white)](#download)
+[![Publisher](https://img.shields.io/badge/Publisher-Pixel%20Web-0EA5A4?style=for-the-badge)](#about)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-334155?style=for-the-badge)](#license)
 
-## How a session works
+### 🔐 Blur Privacy Mode &nbsp;•&nbsp; 🛡️ Protected Session Lock &nbsp;•&nbsp; 📋 Secure Paste &nbsp;•&nbsp; 🎙️ Voice Call
+
+**Pixel Desk** is Pixel Web's professional remote-support app for Windows —
+built on the open-source [RustDesk](https://github.com/rustdesk/rustdesk),
+customized so client work can be done safely, with personal and payment
+information kept out of the client's sight.
+
+[⬇️ Download](#download) &nbsp;|&nbsp; [✨ Features](#features) &nbsp;|&nbsp; [🚀 How It Works](#how-it-works) &nbsp;|&nbsp; [🛠️ Build](#build-from-source) &nbsp;|&nbsp; [❓ FAQ](#faq)
+
+</div>
+
+<img src="docs/assets/divider.svg" width="100%"/>
+
+## ✨ Features
+
+| Feature | What it does |
+|---|---|
+| 🌫️ **Blur Privacy Mode** | Client sees work happening through a live blur — nothing readable. Controller sees clearly. Never a black screen. |
+| 🔒 **Protected Session Lock** | While privacy mode is on, the client cannot disconnect from inside the app. Released only by the controller. |
+| 📋 **Secure Paste** | Controller text is typed as keystrokes — never stored in the client's clipboard or Win+V history. |
+| 📁 **File Copy-Paste** | Copy files/folders and paste with Ctrl+V, both directions. |
+| 🎙️ **Two-Way Voice** | Talk during the session, including while blur is on. |
+| 👤 **My Profile** | Set your display name, company, phone and logo — shown on the client side when connected. |
+| 🆔 **One-Click Copy** | Copy ID + password together with one click. |
+| 🖨️ **Remote Printer** | "Install Pixel Desk Printer" ticked by default in the installer. |
+| 🖥️ **Adaptive Screen Fit** | The client's complete screen always fits the controller window, any size. |
+| ✅ **All Permissions Ready** | Every work permission allowed by default — no per-session toggling. |
+
+<img src="docs/assets/divider.svg" width="100%"/>
+
+## ⬇️ Download
+
+1. Open the latest successful run in [**GitHub Actions**](https://github.com/Shanto427/Pixel-Desk/actions).
+2. Download the artifact **`Pixel-Desk-windows-x86_64`**.
+3. Run **`Pixel-Desk-1.5.5-install.exe`** — it installs directly (one Windows UAC prompt).
+4. Share the **ID + one-time password** shown in the app with the Pixel Web team.
+
+> 💡 If Windows SmartScreen appears: **More info → Run anyway**. Publisher: **Pixel Web**.
+
+<img src="docs/assets/divider.svg" width="100%"/>
+
+## 🚀 How It Works
+
+```text
+Client PC                          Pixel Web (Controller)
+─────────                          ──────────────────────
+Install Pixel Desk        ───►     Connect with ID + password
+Share ID + password                Turn ON Blur Privacy Mode
+Screen blurs, logo shows  ◄───     Work safely — client sees
+Voice call both ways      ◄──►     progress, never the details
+Session released          ◄───     Turn OFF blur / disconnect
+```
+
+<img src="docs/assets/divider.svg" width="100%"/>
+
+## 📖 Documentation
+
+### How a session works
 
 1. The client installs/runs `Pixel-Desk-<version>-x86_64.exe` once and
    accepts the one Windows UAC prompt. All work permissions are allowed by
@@ -22,9 +75,9 @@ portable EXE.
    shown in the app — exactly like stock RustDesk.
 3. The controller connects with that ID + password.
 
-## Features
+### Features
 
-### Blur privacy mode (not black screen)
+#### Blur privacy mode (not black screen)
 
 The controller toggles Privacy Mode from the session toolbar
 ("Blur mode (Pixel Desk)"). On the client's Windows PC a live blur overlay
@@ -48,7 +101,7 @@ covers every monitor instead of a black screen:
 - Requires Windows 10 version 19041+; older Windows falls back to the
   stock privacy-mode implementations.
 
-### Protected session lock
+#### Protected session lock
 
 While blur/privacy mode is active, the client cannot disconnect the
 session from inside the app: disconnect/close requests from the connection
@@ -64,7 +117,7 @@ shutdown/restart, Task Manager (ending the process), or disconnecting the
 network. The overlay notice tells the client the session is protected and
 that the controller will release it after the work.
 
-### Secure paste (no clipboard record on the client)
+#### Secure paste (no clipboard record on the client)
 
 Text copied on the controller's PC and pasted into the session with
 **Ctrl+V** is typed into the client session as keystrokes
@@ -83,7 +136,7 @@ content is left untouched.
   the clipboard will type the paths instead of pasting the files
   (map keyboard mode, the default, distinguishes correctly).
 
-### File/folder copy-paste (both ways)
+#### File/folder copy-paste (both ways)
 
 Copying files/folders on the controller and pasting with Ctrl+V in the
 client's Explorer works, and so does copying on the client and pasting on
@@ -94,7 +147,7 @@ secure paste does not break it. Ctrl+V distinguishes the two: clipboard
 holds files/folders → normal file paste; clipboard holds text → typed as
 keystrokes. Regular file transfer is also available.
 
-### Two-way voice call
+#### Two-way voice call
 
 Controller and client can talk both ways using RustDesk's voice call
 (controller toolbar → chat/voice-call button). Voice calls from the
@@ -105,7 +158,7 @@ blocked (they cannot click Accept). The blur overlay shows a
 the call state as usual. Audio is not muted by privacy mode or the input
 block. The client PC needs a microphone and speaker/headset.
 
-### Default permissions
+#### Default permissions
 
 Allowed by default on install: mouse/keyboard, file transfer (including
 file copy-paste), audio/voice, remote restart, block input, privacy/blur
@@ -113,7 +166,7 @@ mode. Off by default (not needed for this work; can be enabled in
 settings): camera, terminal, session recording, TCP tunnel. Text clipboard
 sync is off by design (secure paste above).
 
-## Optional secrets
+### Optional secrets
 
 All secrets are **optional**. With none set, the build behaves like stock
 RustDesk ID + one-time password. Set them in GitHub repo
@@ -135,7 +188,7 @@ Settings → Secrets and variables → Actions:
 > not treat the preset password as a strong secret. Never commit a real
 > password or whitelist ID to the repo.
 
-## Publisher info, SmartScreen, and code signing
+### Publisher info, SmartScreen, and code signing
 
 Version-resource/installer metadata is set properly: CompanyName/Publisher
 **Pixel Web**, ProductName **Pixel Desk**, FileDescription
@@ -151,7 +204,7 @@ SmartScreen trust. If/when a certificate is available, set the two
 `CODE_SIGNING_*` secrets above and the workflow signs the final EXE
 automatically; without them the build succeeds unsigned.
 
-## Building
+### Building
 
 - **GitHub Actions (normal route):** push to `main` (patch/assets/workflow
   changes) or run the "Build Pixel Desk (Windows x64)" workflow manually.
@@ -166,7 +219,7 @@ automatically; without them the build succeeds unsigned.
   artifact contains the EXE and that `WindowInjection.dll` was bundled
   (the workflow asserts this before packing).
 
-## Regenerating the patch
+### Regenerating the patch
 
 After changing the local RustDesk checkout (branch `pixel-desk` based on
 the pinned commit):
@@ -184,7 +237,7 @@ cd /tmp/verify && git checkout 8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c
 git apply --check /path/to/pixel-desk-repo/patches/pixel-desk.patch
 ```
 
-## Known limitations
+### Known limitations
 
 - Windows x64 client/controller only (this build). Blur overlay needs
   Windows 10 19041+.
@@ -198,3 +251,64 @@ git apply --check /path/to/pixel-desk-repo/patches/pixel-desk.patch
 - The logo asset is 240×80 px; a higher-resolution/SVG logo would look
   sharper on the overlay.
 - Public RustDesk relay can be slower than a private server.
+
+<img src="docs/assets/divider.svg" width="100%"/>
+
+## ❓ FAQ
+
+<details>
+<summary><b>Is the client screen black during privacy mode?</b></summary>
+<br/>
+No — it is blurred. The client can see where work is happening and its
+progress, but no text, URL or number is readable.
+</details>
+
+<details>
+<summary><b>Can the client disconnect during protected work?</b></summary>
+<br/>
+Not from inside the app while privacy mode is on. The controller releases
+the lock. The lock auto-releases if the controller connection is lost.
+It cannot block Windows shutdown, Task Manager or power off.
+</details>
+
+<details>
+<summary><b>Does pasted text stay on the client's PC?</b></summary>
+<br/>
+No. Secure paste types text as keystrokes; it is never written to the
+client's clipboard or Win+V history.
+</details>
+
+<details>
+<summary><b>Which servers are used?</b></summary>
+<br/>
+The public RustDesk rendezvous/relay servers. No custom server is required.
+</details>
+
+<img src="docs/assets/divider.svg" width="100%"/>
+
+## 🛠️ Build From Source
+
+The full modified source lives in this repository. Windows builds run on
+GitHub Actions (`.github/workflows/build-windows.yml`): upstream RustDesk is
+checked out at a pinned commit, `patches/pixel-desk.patch` is applied, and
+the Windows x64 installer EXE is produced as the
+`Pixel-Desk-windows-x86_64` artifact.
+
+- Upstream: `rustdesk/rustdesk` @ `8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c`
+
+## 📄 License
+
+AGPL-3.0, same as RustDesk. The patch in `patches/` is the complete
+corresponding source change; upstream source is public.
+
+## 🏢 About
+
+**Pixel Desk** — Remote Support by **Pixel Web**
+<br/>
+*Build • Grow • Succeed Online*
+
+<div align="center">
+<img src="docs/assets/divider.svg" width="100%"/>
+<br/>
+<sub>Made with ❤️ by Pixel Web</sub>
+</div>
