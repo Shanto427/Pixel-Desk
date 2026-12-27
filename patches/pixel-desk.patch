@@ -39,7 +39,7 @@ index a1a3db3ab..ce3195a14 100644
  [target.'cfg(target_os="windows")'.build-dependencies]
  winres = "0.1"
 diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
-index b7a47a7a2..71c51d57e 100644
+index b7a47a7a2..1bab49660 100644
 --- a/flutter/lib/common.dart
 +++ b/flutter/lib/common.dart
 @@ -249,17 +249,17 @@ class ColorThemeExtension extends ThemeExtension<ColorThemeExtension> {
@@ -67,6 +67,33 @@ index b7a47a7a2..71c51d57e 100644
    static const Color hoverBorder = Color(0xFF999999);
  
    // ListTile
+@@ -301,7 +301,7 @@ class MyTheme {
+     style: TextButton.styleFrom(
+       padding: EdgeInsets.symmetric(horizontal: mobileTextButtonPaddingLR),
+       shape: RoundedRectangleBorder(
+-        borderRadius: BorderRadius.circular(8.0),
++        borderRadius: BorderRadius.circular(10.0),
+       ),
+     ),
+   );
+@@ -432,7 +432,7 @@ class MyTheme {
+       style: ElevatedButton.styleFrom(
+         backgroundColor: MyTheme.accent,
+         shape: RoundedRectangleBorder(
+-          borderRadius: BorderRadius.circular(8.0),
++          borderRadius: BorderRadius.circular(10.0),
+         ),
+       ),
+     ),
+@@ -441,7 +441,7 @@ class MyTheme {
+         backgroundColor: grayBg,
+         foregroundColor: Colors.black87,
+         shape: RoundedRectangleBorder(
+-          borderRadius: BorderRadius.circular(8.0),
++          borderRadius: BorderRadius.circular(10.0),
+         ),
+       ),
+     ),
 @@ -453,7 +453,7 @@ class MyTheme {
          style:
              MenuStyle(backgroundColor: MaterialStatePropertyAll(Colors.white))),
@@ -105,7 +132,14 @@ index b7a47a7a2..71c51d57e 100644
      visualDensity: VisualDensity.adaptivePlatformDensity,
      tabBarTheme: const TabBarTheme(
        labelColor: Colors.white70,
-@@ -544,7 +544,7 @@ class MyTheme {
+@@ -538,18 +538,18 @@ class MyTheme {
+         disabledForegroundColor: Colors.white70,
+         disabledBackgroundColor: Colors.white10,
+         shape: RoundedRectangleBorder(
+-          borderRadius: BorderRadius.circular(8.0),
++          borderRadius: BorderRadius.circular(10.0),
+         ),
+       ),
      ),
      outlinedButtonTheme: OutlinedButtonThemeData(
        style: OutlinedButton.styleFrom(
@@ -114,6 +148,12 @@ index b7a47a7a2..71c51d57e 100644
          side: BorderSide(color: Colors.white12, width: 0.5),
          disabledForegroundColor: Colors.white70,
          foregroundColor: Colors.white70,
+         shape: RoundedRectangleBorder(
+-          borderRadius: BorderRadius.circular(8.0),
++          borderRadius: BorderRadius.circular(10.0),
+         ),
+       ),
+     ),
 @@ -563,7 +563,7 @@ class MyTheme {
      colorScheme: ColorScheme.dark(
        primary: Colors.blue,
@@ -148,9 +188,18 @@ index 4a4cc4448..c76053098 100644
      'privacy_mode_impl_exclude_from_capture';
  
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..8502ea69d 100644
+index e7029baa5..ad3fe9ddc 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
+@@ -33,7 +33,7 @@ class DesktopHomePage extends StatefulWidget {
+   State<DesktopHomePage> createState() => _DesktopHomePageState();
+ }
+ 
+-const borderColor = Color(0xFF2F65BA);
++const borderColor = Color(0xFF4F46E5); // Pixel Desk indigo
+ 
+ class _DesktopHomePageState extends State<DesktopHomePage>
+     with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
 @@ -93,6 +93,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
        buildTip(context),
        if (!isOutgoingOnly) buildIDBoard(context),
@@ -159,7 +208,52 @@ index e7029baa5..8502ea69d 100644
        FutureBuilder<Widget>(
          future: Future.value(
              Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
-@@ -387,6 +388,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -196,8 +197,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+         textBaseline: TextBaseline.alphabetic,
+         children: [
+           Container(
+-            width: 2,
+-            decoration: const BoxDecoration(color: MyTheme.accent),
++            width: 3,
++            decoration: BoxDecoration(
++                color: MyTheme.accent,
++                borderRadius: BorderRadius.circular(2)),
+           ).marginOnly(top: 5),
+           Expanded(
+             child: Padding(
+@@ -241,6 +244,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+                         ),
+                         style: TextStyle(
+                           fontSize: 22,
++                          fontWeight: FontWeight.w600,
++                          letterSpacing: 0.5,
+                         ),
+                       ).workaroundFreezeLinuxMint(),
+                     ),
+@@ -302,9 +307,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+         textBaseline: TextBaseline.alphabetic,
+         children: [
+           Container(
+-            width: 2,
++            width: 3,
+             height: 52,
+-            decoration: BoxDecoration(color: MyTheme.accent),
++            decoration: BoxDecoration(
++                color: MyTheme.button,
++                borderRadius: BorderRadius.circular(2)),
+           ),
+           Expanded(
+             child: Padding(
+@@ -337,7 +344,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+                               contentPadding:
+                                   EdgeInsets.only(top: 14, bottom: 10),
+                             ),
+-                            style: TextStyle(fontSize: 15),
++                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0.4),
+                           ).workaroundFreezeLinuxMint(),
+                         ),
+                       ),
+@@ -387,6 +394,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      );
    }
  
