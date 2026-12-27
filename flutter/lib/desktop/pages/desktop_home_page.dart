@@ -760,8 +760,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: [
-                  Color(0xFF4F46E5) // Pixel Desk indigo,
-                  Color(0xFF7C3AED) // Pixel Desk violet,
+                  Color(0xFF4F46E5), // Pixel Desk indigo
+                  Color(0xFF7C3AED), // Pixel Desk violet
                 ],
               )),
               padding: EdgeInsets.all(20),

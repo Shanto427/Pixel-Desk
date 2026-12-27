@@ -356,8 +356,8 @@ index e7029baa5..5bc53a280 100644
                  colors: [
 -                  Color.fromARGB(255, 226, 66, 188),
 -                  Color.fromARGB(255, 244, 114, 124),
-+                  Color(0xFF4F46E5) // Pixel Desk indigo,
-+                  Color(0xFF7C3AED) // Pixel Desk violet,
++                  Color(0xFF4F46E5), // Pixel Desk indigo
++                  Color(0xFF7C3AED), // Pixel Desk violet
                  ],
                )),
                padding: EdgeInsets.all(20),
