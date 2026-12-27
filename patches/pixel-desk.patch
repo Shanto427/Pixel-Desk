@@ -62,6 +62,43 @@ index 4a4cc4448..c76053098 100644
  const String kPrivacyModeImplExcludeFromCapture =
      'privacy_mode_impl_exclude_from_capture';
  
+diff --git a/flutter/lib/desktop/pages/install_page.dart b/flutter/lib/desktop/pages/install_page.dart
+index 58ff028f2..f855ad8f8 100644
+--- a/flutter/lib/desktop/pages/install_page.dart
++++ b/flutter/lib/desktop/pages/install_page.dart
+@@ -68,7 +68,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
+   late final TextEditingController controller;
+   final RxBool startmenu = true.obs;
+   final RxBool desktopicon = true.obs;
+-  final RxBool printer = false.obs;
++  final RxBool printer = true.obs; // Pixel Desk: printer ticked by default
+   final RxBool showProgress = false.obs;
+   final RxBool btnEnabled = true.obs;
+   final RxBool cancelEnabled = true.obs;
+@@ -84,7 +84,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
+     final installOptions = jsonDecode(bind.installInstallOptions());
+     startmenu.value = installOptions['STARTMENUSHORTCUTS'] != '0';
+     desktopicon.value = installOptions['DESKTOPSHORTCUTS'] != '0';
+-    printer.value = installOptions['PRINTER'] == '1';
++    printer.value = installOptions['PRINTER'] != '0';
+   }
+ 
+   Future<void> _loadPrinterStatus() async {
+@@ -94,12 +94,12 @@ class _InstallPageBodyState extends State<_InstallPageBody>
+       final status = await bind
+           .mainGetCommon(key: 'is-printer-installed')
+           .timeout(_printerStatusTimeout);
+-      printer.value = status == 'true';
++      // Pixel Desk: keep the default tick when the printer is not installed yet.
++      if (status == 'true') printer.value = true;
+       if (status != 'true' && status != 'false') {
+         debugPrint('Failed to check printer installation status: $status');
+       }
+     } catch (e) {
+-      printer.value = false;
+       debugPrint('Failed to check printer installation status: $e');
+     } finally {
+       showProgress.value = false;
 diff --git a/flutter/lib/models/input_model.dart b/flutter/lib/models/input_model.dart
 index 215e90c6e..2aeb32d8b 100644
 --- a/flutter/lib/models/input_model.dart

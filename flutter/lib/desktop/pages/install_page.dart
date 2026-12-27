@@ -68,7 +68,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   late final TextEditingController controller;
   final RxBool startmenu = true.obs;
   final RxBool desktopicon = true.obs;
-  final RxBool printer = false.obs;
+  final RxBool printer = true.obs; // Pixel Desk: printer ticked by default
   final RxBool showProgress = false.obs;
   final RxBool btnEnabled = true.obs;
   final RxBool cancelEnabled = true.obs;
@@ -84,7 +84,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
     final installOptions = jsonDecode(bind.installInstallOptions());
     startmenu.value = installOptions['STARTMENUSHORTCUTS'] != '0';
     desktopicon.value = installOptions['DESKTOPSHORTCUTS'] != '0';
-    printer.value = installOptions['PRINTER'] == '1';
+    printer.value = installOptions['PRINTER'] != '0';
   }
 
   Future<void> _loadPrinterStatus() async {
@@ -94,12 +94,12 @@ class _InstallPageBodyState extends State<_InstallPageBody>
       final status = await bind
           .mainGetCommon(key: 'is-printer-installed')
           .timeout(_printerStatusTimeout);
-      printer.value = status == 'true';
+      // Pixel Desk: keep the default tick when the printer is not installed yet.
+      if (status == 'true') printer.value = true;
       if (status != 'true' && status != 'false') {
         debugPrint('Failed to check printer installation status: $status');
       }
     } catch (e) {
-      printer.value = false;
       debugPrint('Failed to check printer installation status: $e');
     } finally {
       showProgress.value = false;
