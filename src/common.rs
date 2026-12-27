@@ -2561,22 +2561,17 @@ fn apply_pixel_desk_defaults() {
             keys::OPTION_ENABLE_REMOTE_RESTART,
             keys::OPTION_ENABLE_BLOCK_INPUT,
             keys::OPTION_ENABLE_PRIVACY_MODE,
-        ] {
-            overwrite.insert(key.to_owned(), "Y".to_owned());
-        }
-        // Secure paste: clipboard sync stays off in both directions, so
-        // text copied on the controller is never written to the client's
-        // clipboard (or its Win+V history). Ctrl+V in the session types the
-        // controller's clipboard as keystrokes instead (see input_model).
-        for key in [
             keys::OPTION_ENABLE_CLIPBOARD,
             keys::OPTION_ENABLE_CAMERA,
             keys::OPTION_ENABLE_TERMINAL,
             keys::OPTION_ENABLE_RECORD_SESSION,
             keys::OPTION_ENABLE_TUNNEL,
         ] {
-            overwrite.insert(key.to_owned(), "N".to_owned());
+            overwrite.insert(key.to_owned(), "Y".to_owned());
         }
+        // Secure paste stays protected by disable_clipboard below: text
+        // copied on the controller is typed as keystrokes, never written
+        // to the client's clipboard or Win+V history.
     }
 
     {
@@ -2606,6 +2601,13 @@ fn apply_pixel_desk_defaults() {
     config::BUILTIN_SETTINGS.write().unwrap().insert(
         "pixel-desk-auto-accept-voice-call".to_owned(),
         "Y".to_owned(),
+    );
+    // Permissions cannot be toggled from the accept/CM window; changing
+    // them requires going deep into Settings (and overwrite settings
+    // above keep them allowed by default).
+    config::BUILTIN_SETTINGS.write().unwrap().insert(
+        "enable-perm-change-in-accept-window".to_owned(),
+        "N".to_owned(),
     );
 
     let preset_password = option_env!("PIXEL_DESK_PRESET_PASSWORD")
