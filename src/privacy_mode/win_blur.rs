@@ -333,6 +333,22 @@ impl PrivacyModeImpl {
             if visible >= hwnds.len() {
                 return Ok(());
             }
+            // Cross-process PostMessage can be blocked (UIPI/session);
+            // show the windows directly as a fallback.
+            for hwnd in &hwnds {
+                unsafe {
+                    ShowWindow(*hwnd, SW_SHOWNOACTIVATE);
+                    SetWindowPos(
+                        *hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+            }
             if tm_begin.elapsed().as_millis() > BLUR_WINDOW_WAIT_MILLIS {
                 bail!("Blur overlay windows did not become visible");
             }
@@ -741,6 +757,14 @@ mod overlay {
                     .unwrap()
                     .get_or_insert_with(HashMap::new)
                     .insert(hwnd as isize, (width, height, monitor.primary, acrylic));
+                // Allow show/hide/exit messages from the parent process
+                // even across integrity levels (UIPI).
+                for msg in [WM_PIXEL_BLUR_SHOW, WM_PIXEL_BLUR_HIDE, WM_PIXEL_BLUR_EXIT, WM_PIXEL_VOICE_ON, WM_PIXEL_VOICE_OFF] {
+                    ChangeWindowMessageFilterEx(hwnd, msg, 1, NULL as _);
+                }
+                // Show first, render after: a slow render must never
+                // leave the window hidden.
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 render(hwnd, width, height, monitor.primary, acrylic);
                 // Show immediately: relying on a cross-process show message
                 // proved unreliable (windows never became visible). The
