@@ -148,10 +148,19 @@ index 4a4cc4448..c76053098 100644
      'privacy_mode_impl_exclude_from_capture';
  
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..20a0319f5 100644
+index e7029baa5..5bc53a280 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
-@@ -33,7 +33,7 @@ class DesktopHomePage extends StatefulWidget {
+@@ -5,6 +5,8 @@ import 'dart:convert';
+ import 'package:auto_size_text/auto_size_text.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
++import 'dart:convert' as convert;
++import 'package:file_picker/file_picker.dart';
+ import 'package:flutter_hbb/common.dart';
+ import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
+ import 'package:flutter_hbb/common/widgets/custom_password.dart';
+@@ -33,7 +35,7 @@ class DesktopHomePage extends StatefulWidget {
    State<DesktopHomePage> createState() => _DesktopHomePageState();
  }
  
@@ -160,15 +169,16 @@ index e7029baa5..20a0319f5 100644
  
  class _DesktopHomePageState extends State<DesktopHomePage>
      with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
-@@ -93,6 +93,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -93,6 +95,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
        buildTip(context),
        if (!isOutgoingOnly) buildIDBoard(context),
        if (!isOutgoingOnly) buildPasswordBoard(context),
 +      if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
++      buildProfileButton(context),
        FutureBuilder<Widget>(
          future: Future.value(
              Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
-@@ -196,8 +197,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -196,8 +200,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -181,7 +191,7 @@ index e7029baa5..20a0319f5 100644
            ).marginOnly(top: 5),
            Expanded(
              child: Padding(
-@@ -241,6 +244,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -241,6 +247,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                          ),
                          style: TextStyle(
                            fontSize: 22,
@@ -190,7 +200,7 @@ index e7029baa5..20a0319f5 100644
                          ),
                        ).workaroundFreezeLinuxMint(),
                      ),
-@@ -302,9 +307,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -302,9 +310,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -204,7 +214,7 @@ index e7029baa5..20a0319f5 100644
            ),
            Expanded(
              child: Padding(
-@@ -337,7 +344,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -337,7 +347,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                contentPadding:
                                    EdgeInsets.only(top: 14, bottom: 10),
                              ),
@@ -213,7 +223,7 @@ index e7029baa5..20a0319f5 100644
                            ).workaroundFreezeLinuxMint(),
                          ),
                        ),
-@@ -387,6 +394,31 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -387,6 +397,126 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      );
    }
  
@@ -242,10 +252,105 @@ index e7029baa5..20a0319f5 100644
 +    );
 +  }
 +
++  // Pixel Desk profile: name/company/logo shown on the client side.
++  buildProfileButton(BuildContext context) {
++    return Padding(
++      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
++      child: OutlinedButton.icon(
++        icon: const Icon(Icons.account_circle_outlined, size: 18),
++        label: Text(translate('My Profile')),
++        onPressed: () => _showProfileDialog(context),
++      ),
++    );
++  }
++
++  void _showProfileDialog(BuildContext context) {
++    final nameCtrl = TextEditingController(
++        text: bind.mainGetLocalOption(key: 'pixel-profile-name'));
++    final companyCtrl = TextEditingController(
++        text: bind.mainGetLocalOption(key: 'pixel-profile-company'));
++    final phoneCtrl = TextEditingController(
++        text: bind.mainGetLocalOption(key: 'pixel-profile-phone'));
++    String logoData = bind.mainGetLocalOption(key: 'pixel-profile-logo');
++    showDialog(
++      context: context,
++      builder: (ctx) => StatefulBuilder(
++        builder: (ctx, setDlgState) => AlertDialog(
++          title: Text(translate('My Profile')),
++          content: SizedBox(
++            width: 360,
++            child: Column(mainAxisSize: MainAxisSize.min, children: [
++              if (logoData.startsWith('data:image/'))
++                Padding(
++                  padding: const EdgeInsets.only(bottom: 12),
++                  child: Image.memory(
++                      convert.base64Decode(logoData.split(',').last),
++                      height: 64),
++                ),
++              OutlinedButton.icon(
++                icon: const Icon(Icons.image_outlined),
++                label: Text(translate('Choose Logo')),
++                onPressed: () async {
++                  final result = await FilePicker.platform.pickFiles(
++                      type: FileType.image, withData: true);
++                  final bytes = result?.files.single.bytes;
++                  if (bytes != null) {
++                    setDlgState(() => logoData =
++                        'data:image/png;base64,${convert.base64Encode(bytes)}');
++                  }
++                },
++              ),
++              const SizedBox(height: 12),
++              TextField(
++                  controller: nameCtrl,
++                  decoration:
++                      InputDecoration(labelText: translate('Display Name'))),
++              TextField(
++                  controller: companyCtrl,
++                  decoration:
++                      InputDecoration(labelText: translate('Company'))),
++              TextField(
++                  controller: phoneCtrl,
++                  decoration: InputDecoration(
++                      labelText: translate('Phone / WhatsApp'))),
++              const SizedBox(height: 8),
++              Text(
++                translate(
++                    'This name, company and logo will be shown on the client side when connected.'),
++                style: Theme.of(ctx).textTheme.bodySmall,
++              ),
++            ]),
++          ),
++          actions: [
++            TextButton(
++                onPressed: () => Navigator.pop(ctx),
++                child: Text(translate('Cancel'))),
++            ElevatedButton(
++              onPressed: () async {
++                await bind.mainSetLocalOption(
++                    key: 'pixel-profile-name', value: nameCtrl.text.trim());
++                await bind.mainSetLocalOption(
++                    key: 'pixel-profile-company',
++                    value: companyCtrl.text.trim());
++                await bind.mainSetLocalOption(
++                    key: 'pixel-profile-phone', value: phoneCtrl.text.trim());
++                await bind.mainSetLocalOption(
++                    key: 'pixel-profile-logo', value: logoData);
++                if (ctx.mounted) Navigator.pop(ctx);
++                showToast(translate('Saved'));
++              },
++              child: Text(translate('Save')),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
    buildTip(BuildContext context) {
      final isOutgoingOnly = bind.isOutgoingOnly();
      return Padding(
-@@ -630,8 +662,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -630,8 +760,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                  begin: Alignment.centerLeft,
                  end: Alignment.centerRight,
                  colors: [
@@ -9851,6 +9956,44 @@ zaV`<pTx3sOXhbePARwewez6EiwM7auc^T?xGvcS7#nkb;oLn;b!xBV-_agRFBNA6y
 zDel8XUS*s7ee=b#77MH7@4WmS@WX}0_>Rusc{$q^z79MVDUyXMeC!|zf9G|$A;#*q
 O@Sg}4xo~EP*#80bVj{T!
 
+diff --git a/src/client.rs b/src/client.rs
+index 438396a2c..2738aedda 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -3802,7 +3802,11 @@ impl LoginConfigHandler {
+         } else {
+             (my_id, self.id.clone())
+         };
+-        let mut avatar = get_builtin_option(keys::OPTION_AVATAR);
++        // Pixel Desk profile: custom logo set by the controller.
++        let mut avatar = LocalConfig::get_option("pixel-profile-logo");
++        if avatar.is_empty() {
++            avatar = get_builtin_option(keys::OPTION_AVATAR);
++        }
+         if avatar.is_empty() {
+             avatar = serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(
+                 "user_info",
+@@ -3816,7 +3820,19 @@ impl LoginConfigHandler {
+             .unwrap_or_default();
+         }
+         avatar = resolve_avatar_url(avatar);
+-        let mut display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
++        // Pixel Desk profile: custom display name / company shown to client.
++        let mut display_name = LocalConfig::get_option("pixel-profile-name");
++        let profile_company = LocalConfig::get_option("pixel-profile-company");
++        if !profile_company.trim().is_empty() {
++            if display_name.trim().is_empty() {
++                display_name = profile_company.clone();
++            } else {
++                display_name = format!("{} ({})", display_name.trim(), profile_company.trim());
++            }
++        }
++        if display_name.is_empty() {
++            display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
++        }
+         if display_name.is_empty() {
+             display_name =
+                 serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option("user_info"))
 diff --git a/src/common.rs b/src/common.rs
 index d974f58c9..93e98e51e 100644
 --- a/src/common.rs

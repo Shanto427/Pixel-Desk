@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:convert' as convert;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
 import 'package:flutter_hbb/common/widgets/custom_password.dart';
@@ -94,6 +96,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
       if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
+      buildProfileButton(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -415,6 +418,101 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   'ID: ${model.serverId.text}\nPassword: ${model.serverPasswd.text}'));
           showToast(translate('Copied'));
         },
+      ),
+    );
+  }
+
+  // Pixel Desk profile: name/company/logo shown on the client side.
+  buildProfileButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
+      child: OutlinedButton.icon(
+        icon: const Icon(Icons.account_circle_outlined, size: 18),
+        label: Text(translate('My Profile')),
+        onPressed: () => _showProfileDialog(context),
+      ),
+    );
+  }
+
+  void _showProfileDialog(BuildContext context) {
+    final nameCtrl = TextEditingController(
+        text: bind.mainGetLocalOption(key: 'pixel-profile-name'));
+    final companyCtrl = TextEditingController(
+        text: bind.mainGetLocalOption(key: 'pixel-profile-company'));
+    final phoneCtrl = TextEditingController(
+        text: bind.mainGetLocalOption(key: 'pixel-profile-phone'));
+    String logoData = bind.mainGetLocalOption(key: 'pixel-profile-logo');
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(translate('My Profile')),
+          content: SizedBox(
+            width: 360,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (logoData.startsWith('data:image/'))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Image.memory(
+                      convert.base64Decode(logoData.split(',').last),
+                      height: 64),
+                ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.image_outlined),
+                label: Text(translate('Choose Logo')),
+                onPressed: () async {
+                  final result = await FilePicker.platform.pickFiles(
+                      type: FileType.image, withData: true);
+                  final bytes = result?.files.single.bytes;
+                  if (bytes != null) {
+                    setDlgState(() => logoData =
+                        'data:image/png;base64,${convert.base64Encode(bytes)}');
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                  controller: nameCtrl,
+                  decoration:
+                      InputDecoration(labelText: translate('Display Name'))),
+              TextField(
+                  controller: companyCtrl,
+                  decoration:
+                      InputDecoration(labelText: translate('Company'))),
+              TextField(
+                  controller: phoneCtrl,
+                  decoration: InputDecoration(
+                      labelText: translate('Phone / WhatsApp'))),
+              const SizedBox(height: 8),
+              Text(
+                translate(
+                    'This name, company and logo will be shown on the client side when connected.'),
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(translate('Cancel'))),
+            ElevatedButton(
+              onPressed: () async {
+                await bind.mainSetLocalOption(
+                    key: 'pixel-profile-name', value: nameCtrl.text.trim());
+                await bind.mainSetLocalOption(
+                    key: 'pixel-profile-company',
+                    value: companyCtrl.text.trim());
+                await bind.mainSetLocalOption(
+                    key: 'pixel-profile-phone', value: phoneCtrl.text.trim());
+                await bind.mainSetLocalOption(
+                    key: 'pixel-profile-logo', value: logoData);
+                if (ctx.mounted) Navigator.pop(ctx);
+                showToast(translate('Saved'));
+              },
+              child: Text(translate('Save')),
+            ),
+          ],
+        ),
       ),
     );
   }

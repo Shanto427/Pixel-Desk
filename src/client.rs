@@ -3802,7 +3802,11 @@ impl LoginConfigHandler {
         } else {
             (my_id, self.id.clone())
         };
-        let mut avatar = get_builtin_option(keys::OPTION_AVATAR);
+        // Pixel Desk profile: custom logo set by the controller.
+        let mut avatar = LocalConfig::get_option("pixel-profile-logo");
+        if avatar.is_empty() {
+            avatar = get_builtin_option(keys::OPTION_AVATAR);
+        }
         if avatar.is_empty() {
             avatar = serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(
                 "user_info",
@@ -3816,7 +3820,19 @@ impl LoginConfigHandler {
             .unwrap_or_default();
         }
         avatar = resolve_avatar_url(avatar);
-        let mut display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
+        // Pixel Desk profile: custom display name / company shown to client.
+        let mut display_name = LocalConfig::get_option("pixel-profile-name");
+        let profile_company = LocalConfig::get_option("pixel-profile-company");
+        if !profile_company.trim().is_empty() {
+            if display_name.trim().is_empty() {
+                display_name = profile_company.clone();
+            } else {
+                display_name = format!("{} ({})", display_name.trim(), profile_company.trim());
+            }
+        }
+        if display_name.is_empty() {
+            display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
+        }
         if display_name.is_empty() {
             display_name =
                 serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option("user_info"))
