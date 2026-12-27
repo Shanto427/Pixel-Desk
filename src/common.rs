@@ -2588,6 +2588,15 @@ fn apply_pixel_desk_defaults() {
         // Always fit the whole client screen into the controller window,
         // whatever size the window is (adaptive scaling).
         overwrite_display.insert("view_style".to_owned(), "adaptive".to_owned());
+    }
+    {
+        // Default to best image quality (changeable in session settings).
+        let mut default_display = config::DEFAULT_DISPLAY_SETTINGS.write().unwrap();
+        default_display.insert(keys::OPTION_IMAGE_QUALITY.to_owned(), "best".to_owned());
+        default_display.insert(keys::OPTION_I444.to_owned(), "Y".to_owned());
+    }
+    {
+        let mut overwrite_display = config::OVERWRITE_DISPLAY_SETTINGS.write().unwrap();
         // Blur is the Pixel Desk privacy mode; never the stock blackout.
         overwrite_display.insert(
             "privacy-mode-impl-key".to_owned(),
