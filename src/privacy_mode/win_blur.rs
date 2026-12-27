@@ -742,6 +742,20 @@ mod overlay {
                     .get_or_insert_with(HashMap::new)
                     .insert(hwnd as isize, (width, height, monitor.primary, acrylic));
                 render(hwnd, width, height, monitor.primary, acrylic);
+                // Show immediately: relying on a cross-process show message
+                // proved unreliable (windows never became visible). The
+                // parent only starts the helper when turning privacy on and
+                // kills it when turning off, so no hidden state is needed.
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
                 SetTimer(hwnd, 1, 1000, None);
             }
 

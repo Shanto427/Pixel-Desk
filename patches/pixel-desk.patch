@@ -10544,10 +10544,10 @@ index c44a04aeb..449762e27 100644
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
 diff --git a/src/privacy_mode/win_blur.rs b/src/privacy_mode/win_blur.rs
 new file mode 100644
-index 000000000..dc4bafffc
+index 000000000..2b2a4c9ed
 --- /dev/null
 +++ b/src/privacy_mode/win_blur.rs
-@@ -0,0 +1,1096 @@
+@@ -0,0 +1,1110 @@
 +//! Pixel Desk blur privacy mode (Windows).
 +//!
 +//! Instead of the stock blackout overlay, a helper process (this same exe,
@@ -11292,6 +11292,20 @@ index 000000000..dc4bafffc
 +                    .get_or_insert_with(HashMap::new)
 +                    .insert(hwnd as isize, (width, height, monitor.primary, acrylic));
 +                render(hwnd, width, height, monitor.primary, acrylic);
++                // Show immediately: relying on a cross-process show message
++                // proved unreliable (windows never became visible). The
++                // parent only starts the helper when turning privacy on and
++                // kills it when turning off, so no hidden state is needed.
++                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
++                SetWindowPos(
++                    hwnd,
++                    HWND_TOPMOST,
++                    0,
++                    0,
++                    0,
++                    0,
++                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
++                );
 +                SetTimer(hwnd, 1, 1000, None);
 +            }
 +
