@@ -93,6 +93,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
+      if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -383,6 +384,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // Pixel Desk: one click copies both ID and one-time password.
+  buildCopyIdPasswordButton(BuildContext context) {
+    final model = gFFI.serverModel;
+    return Padding(
+      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 4, bottom: 8),
+      child: ElevatedButton.icon(
+        icon: const Icon(Icons.copy_all_rounded, size: 18),
+        label: Text(translate('Copy ID & Password')),
+        onPressed: () {
+          Clipboard.setData(ClipboardData(
+              text:
+                  'ID: ${model.serverId.text}\nPassword: ${model.serverPasswd.text}'));
+          showToast(translate('Copied'));
+        },
       ),
     );
   }
