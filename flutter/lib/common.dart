@@ -1406,12 +1406,13 @@ void msgBoxCommon(OverlayDialogManager dialogManager, String title,
 }
 
 Color str2color(String str, [alpha = 0xFF]) {
-  var hash = 160 << 16 + 114 << 8 + 91;
+  // Pixel Desk palette: session tiles in indigo/violet, never pink.
+  const palette = [0x4F46E5, 0x7C3AED, 0x4338CA, 0x6D28D9, 0x3730A3];
+  var hash = 0;
   for (var i = 0; i < str.length; i += 1) {
     hash = str.codeUnitAt(i) + ((hash << 5) - hash);
   }
-  hash = hash % 16777216;
-  return Color((hash & 0xFF7FFF) | (alpha << 24));
+  return Color(palette[hash.abs() % palette.length] | (alpha << 24));
 }
 
 Color str2color2(String str, {List<int> existing = const []}) {
