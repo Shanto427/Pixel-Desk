@@ -62,8 +62,8 @@ const BLUR_WINDOW_WAIT_MILLIS: u128 = 3_000;
 /// than the approved mockup (gaussian radius 8 + light tint), so keep the
 /// tints light; raise these alphas if a Windows test shows text leaking,
 /// lower them if the client cannot follow the work.
-const ACRYLIC_TINT_ABGR: u32 = 0x331C140A;
-const BLUR_TINT_ALPHA: u8 = 40;
+const ACRYLIC_TINT_ABGR: u32 = 0xCC1C140A;
+const BLUR_TINT_ALPHA: u8 = 205;
 /// Tint used when acrylic is unavailable: privacy first, nearly opaque.
 const FALLBACK_TINT_ALPHA: u8 = 238;
 const BLUR_WINDOW_POLL_INTERVAL_MILLIS: u64 = 100;
