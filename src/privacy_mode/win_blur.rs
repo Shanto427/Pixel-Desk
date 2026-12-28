@@ -489,7 +489,7 @@ mod overlay {
     static VOICE_ACTIVE: AtomicBool = AtomicBool::new(false);
     /// hwnd -> (width, height, primary, acrylic), for re-rendering when
     /// the voice-call indicator changes.
-    static WINDOW_INFO: Mutex<Option<HashMap<isize, (i32, i32, bool, bool)>>> = Mutex::new(None);
+    static WINDOW_INFO: Mutex<Option<HashMap<isize, (i32, i32, i32, i32, bool, bool)>>> = Mutex::new(None);
     use std::{ffi::CString, mem::size_of, ptr::null_mut};
     use winapi::{
         shared::{
@@ -676,7 +676,7 @@ mod overlay {
                     .unwrap()
                     .as_ref()
                     .and_then(|m| m.get(&(hwnd as isize)).copied());
-                if let Some((width, height, primary, acrylic)) = info {
+                if let Some((_, _, width, height, primary, acrylic)) = info {
                     if primary {
                         render(hwnd, width, height, primary, acrylic);
                     }
@@ -684,6 +684,10 @@ mod overlay {
                 0
             }
             WM_TIMER => {
+                let info = WINDOW_INFO.lock().unwrap().as_ref().and_then(|m| m.get(&(hwnd as isize)).copied());
+                if let Some((_, _, width, height, primary, acrylic)) = info {
+                    render(hwnd, width, height, primary, acrylic);
+                }
                 // Stay topmost even if another window tries to come forward.
                 SetWindowPos(
                     hwnd,
@@ -770,7 +774,7 @@ mod overlay {
                     .lock()
                     .unwrap()
                     .get_or_insert_with(HashMap::new)
-                    .insert(hwnd as isize, (width, height, monitor.primary, acrylic));
+                    .insert(hwnd as isize, (monitor.rect.left, monitor.rect.top, width, height, monitor.primary, acrylic));
                 // Allow show/hide/exit messages from the parent process
                 // even across integrity levels (UIPI).
                 for msg in [WM_PIXEL_BLUR_SHOW, WM_PIXEL_BLUR_HIDE, WM_PIXEL_BLUR_EXIT, WM_PIXEL_VOICE_ON, WM_PIXEL_VOICE_OFF] {
@@ -794,7 +798,7 @@ mod overlay {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
-                SetTimer(hwnd, 1, 1000, None);
+                SetTimer(hwnd, 1, 120, None);
             }
 
             let mut msg: MSG = std::mem::zeroed();
@@ -1019,6 +1023,38 @@ mod overlay {
         }
     }
 
+    fn capture_blurred(left: i32, top: i32, width: i32, height: i32) -> Option<image::RgbaImage> {
+        unsafe {
+            let screen_dc = GetDC(NULL as _);
+            if screen_dc.is_null() { return None; }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let bitmap = CreateCompatibleBitmap(screen_dc, width, height);
+            if mem_dc.is_null() || bitmap.is_null() { return None; }
+            let old = SelectObject(mem_dc, bitmap as _);
+            let ok = BitBlt(mem_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY);
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = width;
+            bmi.bmiHeader.biHeight = -height;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            let mut buf = vec![0u8; (width * height * 4) as usize];
+            let lines = GetDIBits(mem_dc, bitmap, 0, height as u32, buf.as_mut_ptr() as _, &mut bmi, DIB_RGB_COLORS);
+            SelectObject(mem_dc, old);
+            DeleteObject(bitmap as _);
+            DeleteDC(mem_dc);
+            ReleaseDC(NULL as _, screen_dc);
+            if ok == FALSE || lines == 0 { return None; }
+            for px in buf.chunks_exact_mut(4) { px.swap(0, 2); px[3] = 255; }
+            let img = image::RgbaImage::from_raw(width as u32, height as u32, buf)?;
+            // Downscale 8x then upscale = strong blur, text unreadable.
+            let small = image::imageops::resize(&img, (width / 8).max(1) as u32, (height / 8).max(1) as u32, image::imageops::FilterType::Triangle);
+            let blurred = image::imageops::blur(&small, 6.0);
+            Some(image::imageops::resize(&blurred, width as u32, height as u32, image::imageops::FilterType::Triangle))
+        }
+    }
+
     fn render(hwnd: HWND, width: i32, height: i32, primary: bool, acrylic: bool) {
         // With acrylic the DWM blur does the work and a light tint is enough;
         // without it, fall back to a nearly opaque tint (privacy first).
@@ -1027,7 +1063,21 @@ mod overlay {
         } else {
             (10, 16, 28, super::FALLBACK_TINT_ALPHA)
         };
-        let mut canvas = Canvas::new(width, height, tint);
+        let mut canvas = Canvas::new(width, height, (10, 16, 28, 255));
+        // Real blur: capture screen (overlay excluded from capture), blur heavily.
+        let origin = WINDOW_INFO.lock().unwrap().as_ref().and_then(|m| m.get(&(hwnd as isize)).copied()).map(|v| (v.0, v.1)).unwrap_or((0, 0));
+        if let Some(bg) = capture_blurred(origin.0, origin.1, width, height) {
+            canvas.draw_rgba(&bg, 0, 0);
+            // Light navy wash over blurred image.
+            for chunk in canvas.pixels.chunks_exact_mut(4) {
+                chunk[0] = (chunk[0] as u32 * 200 / 255 + 28 * 55 / 255) as u8;
+                chunk[1] = (chunk[1] as u32 * 200 / 255 + 16 * 55 / 255) as u8;
+                chunk[2] = (chunk[2] as u32 * 200 / 255 + 10 * 55 / 255) as u8;
+                chunk[3] = 255;
+            }
+        } else {
+            canvas = Canvas::new(width, height, tint);
+        }
 
         if primary {
             let scale = (height as f32 / 720.0).clamp(0.75, 2.0);
