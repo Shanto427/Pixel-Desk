@@ -18987,7 +18987,7 @@ index c44a04aeb..449762e27 100644
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
 diff --git a/src/privacy_mode/win_blur.rs b/src/privacy_mode/win_blur.rs
 new file mode 100644
-index 000000000..3bacb8e61
+index 000000000..c6cd4e8e9
 --- /dev/null
 +++ b/src/privacy_mode/win_blur.rs
 @@ -0,0 +1,1148 @@
@@ -19756,7 +19756,7 @@ index 000000000..3bacb8e61
 +                if hwnd.is_null() {
 +                    continue;
 +                }
-+                let acrylic = enable_acrylic_blur(hwnd);
++                let acrylic = false; // Acrylic accent overrides layered alpha -> transparent. Frosted tint only.
 +                // The controller must never see this overlay in the capture.
 +                let _ = exclude_from_capture(hwnd);
 +                WINDOW_INFO

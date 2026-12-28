@@ -763,7 +763,7 @@ mod overlay {
                 if hwnd.is_null() {
                     continue;
                 }
-                let acrylic = enable_acrylic_blur(hwnd);
+                let acrylic = false; // Acrylic accent overrides layered alpha -> transparent. Frosted tint only.
                 // The controller must never see this overlay in the capture.
                 let _ = exclude_from_capture(hwnd);
                 WINDOW_INFO
