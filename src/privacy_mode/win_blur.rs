@@ -219,9 +219,9 @@ impl PrivacyModeImpl {
 
         unsafe {
             let mut start_info = STARTUPINFOW {
-                cb: size_of::<STARTUPINFOW>() as _,
+                cb: 0,
                 lpReserved: NULL as _,
-                lpDesktop: desktop_utf16.as_mut_ptr(),
+                lpDesktop: NULL as _,
                 lpTitle: NULL as _,
                 dwX: 0,
                 dwY: 0,
@@ -1049,8 +1049,8 @@ mod overlay {
             for px in buf.chunks_exact_mut(4) { px.swap(0, 2); px[3] = 255; }
             let img = image::RgbaImage::from_raw(width as u32, height as u32, buf)?;
             // Downscale 8x then upscale = strong blur, text unreadable.
-            let small = image::imageops::resize(&img, (width / 8).max(1) as u32, (height / 8).max(1) as u32, image::imageops::FilterType::Triangle);
-            let blurred = image::imageops::blur(&small, 6.0);
+            let small = image::imageops::resize(&img, (width / 4).max(1) as u32, (height / 4).max(1) as u32, image::imageops::FilterType::Triangle);
+            let blurred = image::imageops::blur(&small, 3.0);
             Some(image::imageops::resize(&blurred, width as u32, height as u32, image::imageops::FilterType::Triangle))
         }
     }
