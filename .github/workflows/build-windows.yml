@@ -64,10 +64,8 @@ jobs:
         working-directory: .
         shell: bash
         run: |
-          for p in patches/*.patch; do
-            echo "Applying $p"
-            git -C rustdesk apply "../$p"
-          done
+          echo "Applying patches/pixel-desk.patch"
+          git -C rustdesk apply "../patches/pixel-desk.patch"
 
       - name: Install prerequisites
         run: |
@@ -181,10 +179,8 @@ jobs:
         working-directory: .
         shell: bash
         run: |
-          for p in patches/*.patch; do
-            echo "Applying $p"
-            git -C rustdesk apply "../$p"
-          done
+          echo "Applying patches/pixel-desk.patch"
+          git -C rustdesk apply "../patches/pixel-desk.patch"
 
       - name: Restore bridge files
         uses: actions/download-artifact@v4
