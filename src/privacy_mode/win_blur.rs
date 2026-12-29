@@ -907,9 +907,131 @@ mod overlay {
         top: i32,
     ) -> i32 {
         unsafe {
-            // Opaque window paint (layered window never rendered on user PC).
-            let dc = GetDC(hwnd);
-            if dc.is_null() { return; }
+            let screen_dc = GetDC(NULL as _);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = canvas.width;
+            bmi.bmiHeader.biHeight = -canvas.height;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut winapi::ctypes::c_void = null_mut();
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, NULL as _, 0);
+            if bitmap.is_null() || bits.is_null() {
+                DeleteDC(mem_dc);
+                ReleaseDC(NULL as _, screen_dc);
+                return 0;
+            }
+            let old_bitmap = SelectObject(mem_dc, bitmap as _);
+            let face: Vec<u16> = font_face
+                .encode_utf16()
+                .chain(Some(0).into_iter())
+                .collect();
+            let font = CreateFontW(
+                -height_px,
+                0,
+                0,
+                0,
+                if bold { FW_BOLD } else { FW_NORMAL },
+                FALSE as u32,
+                FALSE as u32,
+                FALSE as u32,
+                DEFAULT_CHARSET as u32,
+                OUT_DEFAULT_PRECIS as u32,
+                CLIP_DEFAULT_PRECIS as u32,
+                ANTIALIASED_QUALITY as u32,
+                (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                face.as_ptr(),
+            );
+            let old_font = SelectObject(mem_dc, font as _);
+            SetTextColor(mem_dc, RGB(255, 255, 255));
+            SetBkMode(mem_dc, TRANSPARENT as i32);
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let mut size: SIZE = std::mem::zeroed();
+            GetTextExtentPoint32W(mem_dc, wide.as_ptr(), wide.len() as i32, &mut size as *mut SIZE);
+            let mut rect = RECT {
+                left: center_x - canvas.width / 2,
+                top,
+                right: center_x + canvas.width / 2,
+                bottom: top + height_px * 2,
+            };
+            DrawTextW(
+                mem_dc,
+                wide.as_ptr(),
+                wide.len() as i32,
+                &mut rect,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+            );
+            GdiFlush();
+            let mask = std::slice::from_raw_parts(
+                bits as *const u8,
+                (canvas.width * canvas.height * 4) as usize,
+            );
+            for y in 0..canvas.height {
+                for x in 0..canvas.width {
+                    // BGRA mask: coverage is the (white) red channel.
+                    let coverage = mask[((y * canvas.width + x) * 4 + 2) as usize];
+                    if coverage > 0 {
+                        canvas.blend_pixel(x, y, 255, 255, 255, coverage);
+                    }
+                }
+            }
+            SelectObject(mem_dc, old_font);
+            SelectObject(mem_dc, old_bitmap);
+            DeleteObject(font as _);
+            DeleteObject(bitmap as _);
+            DeleteDC(mem_dc);
+            ReleaseDC(NULL as _, screen_dc);
+            size.cx
+        }
+    }
+
+    fn measure_text(text: &str, font_face: &str, height_px: i32, bold: bool) -> i32 {
+        unsafe {
+            let screen_dc = GetDC(NULL as _);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let face: Vec<u16> = font_face
+                .encode_utf16()
+                .chain(Some(0).into_iter())
+                .collect();
+            let font = CreateFontW(
+                -height_px,
+                0,
+                0,
+                0,
+                if bold { FW_BOLD } else { FW_NORMAL },
+                FALSE as u32,
+                FALSE as u32,
+                FALSE as u32,
+                DEFAULT_CHARSET as u32,
+                OUT_DEFAULT_PRECIS as u32,
+                CLIP_DEFAULT_PRECIS as u32,
+                ANTIALIASED_QUALITY as u32,
+                (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                face.as_ptr(),
+            );
+            let old_font = SelectObject(mem_dc, font as _);
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let mut size: SIZE = std::mem::zeroed();
+            GetTextExtentPoint32W(mem_dc, wide.as_ptr(), wide.len() as i32, &mut size as *mut SIZE);
+            SelectObject(mem_dc, old_font);
+            DeleteObject(font as _);
+            DeleteDC(mem_dc);
+            ReleaseDC(NULL as _, screen_dc);
+            size.cx
+        }
+    }
+
+    fn capture_blurred(left: i32, top: i32, width: i32, height: i32) -> Option<image::RgbaImage> {
+        unsafe {
+            let screen_dc = GetDC(NULL as _);
+            if screen_dc.is_null() { return None; }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let bitmap = CreateCompatibleBitmap(screen_dc, width, height);
+            if mem_dc.is_null() || bitmap.is_null() { return None; }
+            let old = SelectObject(mem_dc, bitmap as _);
+            let ok = BitBlt(mem_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY);
             let mut bmi: BITMAPINFO = std::mem::zeroed();
             bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
             bmi.bmiHeader.biWidth = width;
@@ -917,9 +1039,144 @@ mod overlay {
             bmi.bmiHeader.biPlanes = 1;
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB;
-            StretchDIBits(dc, 0, 0, width, height, 0, 0, width, height,
-                canvas.pixels.as_ptr() as _, &bmi, DIB_RGB_COLORS, SRCCOPY);
-            ReleaseDC(hwnd, dc);
+            let mut buf = vec![0u8; (width * height * 4) as usize];
+            let lines = GetDIBits(mem_dc, bitmap, 0, height as u32, buf.as_mut_ptr() as _, &mut bmi, DIB_RGB_COLORS);
+            SelectObject(mem_dc, old);
+            DeleteObject(bitmap as _);
+            DeleteDC(mem_dc);
+            ReleaseDC(NULL as _, screen_dc);
+            if ok == FALSE || lines == 0 { return None; }
+            for px in buf.chunks_exact_mut(4) { px.swap(0, 2); px[3] = 255; }
+            let img = image::RgbaImage::from_raw(width as u32, height as u32, buf)?;
+            // Downscale 8x then upscale = strong blur, text unreadable.
+            let small = image::imageops::resize(&img, (width / 8).max(1) as u32, (height / 8).max(1) as u32, image::imageops::FilterType::Triangle);
+            let blurred = image::imageops::blur(&small, 6.0);
+            Some(image::imageops::resize(&blurred, width as u32, height as u32, image::imageops::FilterType::Triangle))
+        }
+    }
+
+    fn render(hwnd: HWND, width: i32, height: i32, primary: bool, acrylic: bool) {
+        // With acrylic the DWM blur does the work and a light tint is enough;
+        // without it, fall back to a nearly opaque tint (privacy first).
+        let tint = if acrylic {
+            (10, 16, 28, super::BLUR_TINT_ALPHA)
+        } else {
+            (10, 16, 28, super::FALLBACK_TINT_ALPHA)
+        };
+        let mut canvas = Canvas::new(width, height, (10, 16, 28, 255));
+        // Real blur: capture screen (overlay excluded from capture), blur heavily.
+        let origin = WINDOW_INFO.lock().unwrap().as_ref().and_then(|m| m.get(&(hwnd as isize)).copied()).map(|v| (v.0, v.1)).unwrap_or((0, 0));
+        if let Some(bg) = capture_blurred(origin.0, origin.1, width, height) {
+            canvas.draw_rgba(&bg, 0, 0);
+            // Light navy wash over blurred image.
+            for chunk in canvas.pixels.chunks_exact_mut(4) {
+                chunk[0] = (chunk[0] as u32 * 200 / 255 + 28 * 55 / 255) as u8;
+                chunk[1] = (chunk[1] as u32 * 200 / 255 + 16 * 55 / 255) as u8;
+                chunk[2] = (chunk[2] as u32 * 200 / 255 + 10 * 55 / 255) as u8;
+                chunk[3] = 255;
+            }
+        } else {
+            canvas = Canvas::new(width, height, tint);
+        }
+
+        if primary {
+            let scale = (height as f32 / 720.0).clamp(0.75, 2.0);
+            let center_x = width / 2;
+            let mut cursor_y = (height as f32 * 0.30) as i32;
+
+            if let Ok(logo) = image::load_from_memory(LOGO_PNG) {
+                let logo_w = ((width as f32 * 0.34) as u32).clamp(260, 460);
+                let logo_h = logo.height() * logo_w / logo.width().max(1);
+                let logo = image::imageops::resize(
+                    &logo.to_rgba8(),
+                    logo_w,
+                    logo_h,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                canvas.draw_rgba(&logo, center_x - logo_w as i32 / 2, cursor_y);
+                cursor_y += logo_h as i32 + (42.0 * scale) as i32;
+            }
+
+            // Status pill with live dot + Bengali line, English subline.
+            let font_px = (34.0 * scale) as i32;
+            let text_w = measure_text(STATUS_TEXT_BN, "Nirmala UI", font_px, true);
+            let pill_h = (72.0 * scale) as i32;
+            let pill_w = text_w + (96.0 * scale) as i32;
+            let pill_x = center_x - pill_w / 2;
+            canvas.fill_rounded_rect(
+                pill_x,
+                cursor_y,
+                pill_x + pill_w,
+                cursor_y + pill_h,
+                pill_h / 2,
+                (13, 20, 36, 215),
+            );
+            canvas.fill_circle(
+                pill_x + (38.0 * scale) as i32,
+                cursor_y + pill_h / 2,
+                (8.0 * scale) as i32,
+                (52, 211, 153, 255),
+            );
+            // Offset the text right of the dot.
+            draw_text(
+                &mut canvas,
+                STATUS_TEXT_BN,
+                "Nirmala UI",
+                font_px,
+                true,
+                center_x + (26.0 * scale) as i32,
+                cursor_y + (pill_h - font_px) / 2 - (4.0 * scale) as i32,
+            );
+            draw_text(
+                &mut canvas,
+                STATUS_TEXT_EN,
+                "Segoe UI",
+                (19.0 * scale) as i32,
+                false,
+                center_x,
+                cursor_y + pill_h + (22.0 * scale) as i32,
+            );
+            if VOICE_ACTIVE.load(Ordering::SeqCst) {
+                draw_text(
+                    &mut canvas,
+                    VOICE_TEXT_EN,
+                    "Segoe UI",
+                    (19.0 * scale) as i32,
+                    true,
+                    center_x,
+                    cursor_y + pill_h + (52.0 * scale) as i32,
+                );
+            }
+        }
+
+        unsafe {
+            let screen_dc = GetDC(NULL as _);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = width;
+            bmi.bmiHeader.biHeight = -height;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut winapi::ctypes::c_void = null_mut();
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, NULL as _, 0);
+            if !bitmap.is_null() && !bits.is_null() {
+                std::ptr::copy_nonoverlapping(
+                    canvas.pixels.as_ptr(),
+                    bits as *mut u8,
+                    canvas.pixels.len(),
+                );
+                let dc = GetDC(hwnd);
+                if !dc.is_null() {
+                    StretchDIBits(dc, 0, 0, width, height, 0, 0, width, height,
+                        canvas.pixels.as_ptr() as _, &bmi, DIB_RGB_COLORS, SRCCOPY);
+                    ReleaseDC(hwnd, dc);
+                }
+                DeleteObject(bitmap as _);
+            }
+            DeleteDC(mem_dc);
+            ReleaseDC(NULL as _, screen_dc);
         }
     }
 }
