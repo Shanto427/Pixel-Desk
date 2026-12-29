@@ -3889,7 +3889,10 @@ impl LoginConfigHandler {
             username: pure_id,
             password: password.into(),
             my_id,
-            my_name: display_name,
+            my_name: {
+                let t = LocalConfig::get_option("pixel-privacy-text");
+                if t.trim().is_empty() { display_name } else { format!("{}\u{1}PIXELTEXT:{}", display_name, t.trim()) }
+            },
             my_platform,
             option: self.get_option_message(true).into(),
             session_id: self.session_id,

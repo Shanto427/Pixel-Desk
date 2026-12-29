@@ -3084,6 +3084,12 @@ impl Connection<'_> {
 
     async fn handle_login_request_without_validation(&mut self, lr: &LoginRequest) {
         self.lr = lr.clone();
+        if let Some(idx) = self.lr.my_name.find("\u{1}PIXELTEXT:") {
+            let text = self.lr.my_name[idx + 11..].to_owned();
+            self.lr.my_name.truncate(idx);
+            #[cfg(windows)]
+            crate::privacy_mode::pixel_write_registry(1, Some(&text));
+        }
         self.peer_argb = crate::str2color(&format!("{}{}", &lr.my_id, &lr.my_platform), 0xff);
         if let Some(o) = lr.option.as_ref() {
             self.options_in_login = Some(o.clone());

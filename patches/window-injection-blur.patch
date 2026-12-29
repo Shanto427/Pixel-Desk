@@ -1,5 +1,5 @@
 diff --git a/WindowInjection/dllmain.cpp b/WindowInjection/dllmain.cpp
-index 0f07aab..484a1a3 100644
+index 0f07aab..0777044 100644
 --- a/WindowInjection/dllmain.cpp
 +++ b/WindowInjection/dllmain.cpp
 @@ -10,6 +10,7 @@
@@ -10,10 +10,12 @@ index 0f07aab..484a1a3 100644
  
  #pragma comment(lib, "gdi32.lib")
  
-@@ -177,6 +178,10 @@ LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
+@@ -177,6 +178,12 @@ LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
  		TerminateProcess(myself, 0);
  		return true;
  
++	case WM_ERASEBKGND:
++		return 1;
 +	case WM_TIMER:
 +		InvalidateRect(hwnd, NULL, FALSE);
 +		break;
@@ -21,7 +23,7 @@ index 0f07aab..484a1a3 100644
  	case WM_PAINT:
  		{
  			// paint a pretty picture
-@@ -363,6 +368,8 @@ HWND CreateWin(HMODULE hModule, UINT zbid, const TCHAR* title, const TCHAR* clas
+@@ -363,6 +370,8 @@ HWND CreateWin(HMODULE hModule, UINT zbid, const TCHAR* title, const TCHAR* clas
  		(void)SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
  	}
  
@@ -30,14 +32,31 @@ index 0f07aab..484a1a3 100644
  	if (FALSE == UpdateWindow(hwnd))
  	{
  		return FailCreatedWindow(hwnd, _T("UpdateWindow"));
-@@ -792,38 +799,60 @@ void OnPaintGdi(HWND hwnd, HDC hdc)
+@@ -792,38 +801,79 @@ void OnPaintGdi(HWND hwnd, HDC hdc)
  
  VOID OnPaintGdiPlus(HWND hwnd, HDC hdc)
  {
 -	if (!hdc)
 -	{
 -		return;
--	}
++	if (!hdc) return;
++	RECT rc; if (FALSE == GetWindowRect(hwnd, &rc)) return;
++	int w = rc.right - rc.left, h = rc.bottom - rc.top;
++	if (w <= 0 || h <= 0) return;
++	(void)SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
++	// Read blur level + custom status text (host writes HKLM, fallback HKCU).
++	int level = 1; wchar_t status[256] = L"Work in progress";
++	for (int i = 0; i < 2; i++) {
++		HKEY key = NULL;
++		if (RegOpenKeyExW(i == 0 ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, L"Software\\PixelDesk", 0, KEY_READ, &key) == ERROR_SUCCESS) {
++			DWORD v = 0, sz = sizeof(v), type = 0;
++			if (RegQueryValueExW(key, L"BlurLevel", NULL, &type, (LPBYTE)&v, &sz) == ERROR_SUCCESS && v) level = (int)v;
++			wchar_t buf[256] = {0}; DWORD bsz = sizeof(buf) - sizeof(wchar_t);
++			if (RegQueryValueExW(key, L"PrivacyText", NULL, &type, (LPBYTE)buf, &bsz) == ERROR_SUCCESS && buf[0]) wcsncpy_s(status, buf, _TRUNCATE);
++			RegCloseKey(key);
++			if (level != 1) break;
++		}
+ 	}
 -
 -	auto bitmap = g_bitmapLoader.GetBitmap();
 -	if (bitmap)
@@ -46,28 +65,26 @@ index 0f07aab..484a1a3 100644
 -		if (FALSE == GetClientRect(hwnd, &rcClient))
 -		{
 -			return;
-+	if (!hdc) return;
-+	RECT rc; if (FALSE == GetWindowRect(hwnd, &rc)) return;
-+	int w = rc.right - rc.left, h = rc.bottom - rc.top;
-+	if (w <= 0 || h <= 0) return;
-+	// Capture screen behind window (window is WDA_EXCLUDEFROMCAPTURE).
++	int factor = (level >= 2) ? 12 : 6;
++	// Double buffer: compose whole frame offscreen, BitBlt once (no flicker).
 +	HDC screen = GetDC(NULL);
++	HDC frame = CreateCompatibleDC(screen);
++	HBITMAP frameBmp = CreateCompatibleBitmap(screen, w, h);
++	HGDIOBJ oldFrame = SelectObject(frame, frameBmp);
 +	HDC mem = CreateCompatibleDC(screen);
 +	HBITMAP bmp = CreateCompatibleBitmap(screen, w, h);
 +	HGDIOBJ old = SelectObject(mem, bmp);
 +	BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
-+	// Blur: downscale 6x then upscale with HALFTONE (stronger, text unreadable).
-+	int sw = w / 6 > 0 ? w / 6 : 1, sh = h / 6 > 0 ? h / 6 : 1;
++	int sw = w / factor > 0 ? w / factor : 1, sh = h / factor > 0 ? h / factor : 1;
 +	HDC smallDc = CreateCompatibleDC(screen);
 +	HBITMAP smallBmp = CreateCompatibleBitmap(screen, sw, sh);
 +	HGDIOBJ oldSmall = SelectObject(smallDc, smallBmp);
 +	SetStretchBltMode(smallDc, HALFTONE);
 +	StretchBlt(smallDc, 0, 0, sw, sh, mem, 0, 0, w, h, SRCCOPY);
-+	SetStretchBltMode(hdc, HALFTONE);
-+	StretchBlt(hdc, 0, 0, w, h, smallDc, 0, 0, sw, sh, SRCCOPY);
++	SetStretchBltMode(frame, HALFTONE);
++	StretchBlt(frame, 0, 0, w, h, smallDc, 0, 0, sw, sh, SRCCOPY);
 +	SelectObject(smallDc, oldSmall); DeleteObject(smallBmp); DeleteDC(smallDc);
-+	SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(NULL, screen);
-+	// Pixel Web logo (transparent, no background) + status, no disconnect instructions.
++	SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
 +	static Gdiplus::Bitmap* logo = nullptr;
 +	static ULONG_PTR gdiplusToken = 0;
 +	if (!logo) {
@@ -105,19 +122,22 @@ index 0f07aab..484a1a3 100644
  	}
 +	int logoH = 0;
 +	if (logo && logo->GetWidth() > 0) {
-+		Gdiplus::Graphics graphics(hdc);
++		Gdiplus::Graphics graphics(frame);
 +		graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
 +		int lw = w / 3; if (lw > 560) lw = 560; if (lw < 240) lw = 240;
 +		logoH = lw * (int)logo->GetHeight() / (int)logo->GetWidth();
 +		graphics.DrawImage(logo, (w - lw) / 2, h / 2 - logoH / 2 - 30, lw, logoH);
 +	}
-+	SetBkMode(hdc, TRANSPARENT);
-+	SetTextColor(hdc, RGB(40, 40, 50));
++	SetBkMode(frame, TRANSPARENT);
++	SetTextColor(frame, RGB(40, 40, 50));
 +	HFONT font2 = CreateFontW(-28, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-+	HGDIOBJ oldFont = SelectObject(hdc, font2);
++	HGDIOBJ oldFont = SelectObject(frame, font2);
 +	RECT tr2 = {0, h/2 + logoH/2 - 10, w, h/2 + logoH/2 + 40};
-+	DrawTextW(hdc, L"Work in progress", -1, &tr2, DT_CENTER | DT_SINGLELINE);
-+	SelectObject(hdc, oldFont); DeleteObject(font2);
++	DrawTextW(frame, status, -1, &tr2, DT_CENTER | DT_SINGLELINE);
++	SelectObject(frame, oldFont); DeleteObject(font2);
++	BitBlt(hdc, 0, 0, w, h, frame, 0, 0, SRCCOPY);
++	SelectObject(frame, oldFrame); DeleteObject(frameBmp); DeleteDC(frame);
++	ReleaseDC(NULL, screen);
  }
  
  #ifdef WINDOWINJECTION_EXPORTS

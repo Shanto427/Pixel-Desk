@@ -44,6 +44,7 @@ pub const NO_PHYSICAL_DISPLAYS: &'static str = "no_need_privacy_mode_no_physical
 
 pub const PRIVACY_MODE_IMPL_WIN_MAG: &str = "privacy_mode_impl_mag";
 pub const PRIVACY_MODE_IMPL_WIN_BLUR: &str = "privacy_mode_impl_blur";
+pub const PRIVACY_MODE_IMPL_WIN_BLUR2: &str = "privacy_mode_impl_blur2";
 pub const PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE: &str =
     "privacy_mode_impl_exclude_from_capture";
 pub const PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY: &str = "privacy_mode_impl_virtual_display";
@@ -185,6 +186,9 @@ lazy_static::lazy_static! {
         {
             if win_blur::is_supported() {
                 map.insert(win_blur::PRIVACY_MODE_IMPL, |impl_key: &str| {
+                    Box::new(win_topmost_window::PrivacyModeImpl::new(impl_key))
+                });
+                map.insert(PRIVACY_MODE_IMPL_WIN_BLUR2, |impl_key: &str| {
                     Box::new(win_topmost_window::PrivacyModeImpl::new(impl_key))
                 });
             }
@@ -471,6 +475,7 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
 
         if win_blur::is_supported() {
             vec_impls.push((PRIVACY_MODE_IMPL_WIN_BLUR, "privacy_mode_impl_blur_tip"));
+            vec_impls.push((PRIVACY_MODE_IMPL_WIN_BLUR2, "privacy_mode_impl_blur2_tip"));
         }
         if win_exclude_from_capture::is_supported() {
             vec_impls.push((
@@ -580,4 +585,15 @@ pub fn is_in_privacy_mode() -> bool {
         .as_ref()
         .map(|pm| pm.pre_conn_id() != INVALID_PRIVACY_MODE_CONN_ID)
         .unwrap_or(false)
+}
+
+#[cfg(windows)]
+pub fn pixel_write_registry(level: u32, text: Option<&str>) {
+    use winreg::{enums::*, RegKey};
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        if let Ok((key, _)) = RegKey::predef(hive).create_subkey("Software\\PixelDesk") {
+            let _ = key.set_value("BlurLevel", &level);
+            if let Some(t) = text { let _ = key.set_value("PrivacyText", &t.to_owned()); }
+        }
+    }
 }

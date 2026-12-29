@@ -5305,7 +5305,7 @@ index d5facfa15..a5765ed41 100644
                  ),
                  const SizedBox(width: 8),
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..73ac42d18 100644
+index e7029baa5..36ca87c40 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
 @@ -5,6 +5,8 @@ import 'dart:convert';
@@ -5407,7 +5407,7 @@ index e7029baa5..73ac42d18 100644
                            ).workaroundFreezeLinuxMint(),
                          ),
                        ),
-@@ -387,6 +396,127 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -387,6 +396,137 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      );
    }
  
@@ -5457,6 +5457,8 @@ index e7029baa5..73ac42d18 100644
 +    final phoneCtrl = TextEditingController(
 +        text: bind.mainGetLocalOption(key: 'pixel-profile-phone'));
 +    String logoData = bind.mainGetLocalOption(key: 'pixel-profile-logo');
++    final privacyTextCtrl = TextEditingController(
++        text: bind.mainGetLocalOption(key: 'pixel-privacy-text'));
 +    showDialog(
 +      context: context,
 +      builder: (ctx) => StatefulBuilder(
@@ -5498,6 +5500,11 @@ index e7029baa5..73ac42d18 100644
 +                  controller: phoneCtrl,
 +                  decoration: InputDecoration(
 +                      labelText: translate('Phone / WhatsApp'))),
++              TextField(
++                  controller: privacyTextCtrl,
++                  decoration: InputDecoration(
++                      labelText: translate('Privacy status text'),
++                      hintText: 'Work in progress')),
 +              const SizedBox(height: 8),
 +              Text(
 +                translate(
@@ -5521,6 +5528,9 @@ index e7029baa5..73ac42d18 100644
 +                    key: 'pixel-profile-phone', value: phoneCtrl.text.trim());
 +                await bind.mainSetLocalOption(
 +                    key: 'pixel-profile-logo', value: logoData);
++                await bind.mainSetLocalOption(
++                    key: 'pixel-privacy-text',
++                    value: privacyTextCtrl.text.trim());
 +                if (ctx.mounted) Navigator.pop(ctx);
 +                showToast(translate('Saved'));
 +              },
@@ -5535,7 +5545,7 @@ index e7029baa5..73ac42d18 100644
    buildTip(BuildContext context) {
      final isOutgoingOnly = bind.isOutgoingOnly();
      return Padding(
-@@ -630,8 +760,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -630,8 +770,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                  begin: Alignment.centerLeft,
                  end: Alignment.centerRight,
                  colors: [
@@ -18047,7 +18057,7 @@ zDel8XUS*s7ee=b#77MH7@4WmS@WX}0_>Rusc{$q^z79MVDUyXMeC!|zf9G|$A;#*q
 O@Sg}4xo~EP*#80bVj{T!
 
 diff --git a/src/client.rs b/src/client.rs
-index 438396a2c..2738aedda 100644
+index 438396a2c..cee1492e8 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -3802,7 +3802,11 @@ impl LoginConfigHandler {
@@ -18084,6 +18094,18 @@ index 438396a2c..2738aedda 100644
          if display_name.is_empty() {
              display_name =
                  serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option("user_info"))
+@@ -3873,7 +3889,10 @@ impl LoginConfigHandler {
+             username: pure_id,
+             password: password.into(),
+             my_id,
+-            my_name: display_name,
++            my_name: {
++                let t = LocalConfig::get_option("pixel-privacy-text");
++                if t.trim().is_empty() { display_name } else { format!("{}\u{1}PIXELTEXT:{}", display_name, t.trim()) }
++            },
+             my_platform,
+             option: self.get_option_message(true).into(),
+             session_id: self.session_id,
 diff --git a/src/common.rs b/src/common.rs
 index d974f58c9..7bc19d6eb 100644
 --- a/src/common.rs
@@ -18434,14 +18456,15 @@ index 6c83b562c..d9e093de2 100644
      ].iter().cloned().collect();
  }
 diff --git a/src/lang/en.rs b/src/lang/en.rs
-index dafdbf924..b791f6492 100644
+index dafdbf924..b511f689a 100644
 --- a/src/lang/en.rs
 +++ b/src/lang/en.rs
-@@ -299,5 +299,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
+@@ -299,5 +299,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
          ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
          ("ip_blacklist_tip", "Blocked IPs and CIDR subnets are denied even if whitelisted."),
          ("mcp-server-tip", "Let MCP clients such as Claude control remote computers through RustDesk. The client starts RustDesk with --mcp; no network port is opened. Every connection and control request needs your approval."),
-+        ("privacy_mode_impl_blur_tip", "Blur mode (Pixel Desk)"),
++        ("privacy_mode_impl_blur_tip", "Blur 1"),
++        ("privacy_mode_impl_blur2_tip", "Blur 2"),
 +        ("Privacy mode", "Blur mode (Pixel Desk)"),
      ].iter().cloned().collect();
  }
@@ -18932,7 +18955,7 @@ index e37826400..0aac32214 100644
  reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
  reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
 diff --git a/src/privacy_mode.rs b/src/privacy_mode.rs
-index c44a04aeb..e2fdae546 100644
+index c44a04aeb..9669ff15e 100644
 --- a/src/privacy_mode.rs
 +++ b/src/privacy_mode.rs
 @@ -14,6 +14,8 @@ use std::{
@@ -18944,15 +18967,16 @@ index c44a04aeb..e2fdae546 100644
  #[cfg(windows)]
  pub mod win_exclude_from_capture;
  #[cfg(windows)]
-@@ -41,6 +43,7 @@ pub const TURN_OFF_OTHER_ID: &'static str =
+@@ -41,6 +43,8 @@ pub const TURN_OFF_OTHER_ID: &'static str =
  pub const NO_PHYSICAL_DISPLAYS: &'static str = "no_need_privacy_mode_no_physical_displays_tip";
  
  pub const PRIVACY_MODE_IMPL_WIN_MAG: &str = "privacy_mode_impl_mag";
 +pub const PRIVACY_MODE_IMPL_WIN_BLUR: &str = "privacy_mode_impl_blur";
++pub const PRIVACY_MODE_IMPL_WIN_BLUR2: &str = "privacy_mode_impl_blur2";
  pub const PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE: &str =
      "privacy_mode_impl_exclude_from_capture";
  pub const PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY: &str = "privacy_mode_impl_virtual_display";
-@@ -108,7 +111,9 @@ lazy_static::lazy_static! {
+@@ -108,7 +112,9 @@ lazy_static::lazy_static! {
      pub static ref DEFAULT_PRIVACY_MODE_IMPL: String = {
          #[cfg(windows)]
          {
@@ -18963,7 +18987,7 @@ index c44a04aeb..e2fdae546 100644
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE
              } else {
                  if display_service::is_privacy_mode_mag_supported() {
-@@ -178,6 +183,11 @@ lazy_static::lazy_static! {
+@@ -178,6 +184,14 @@ lazy_static::lazy_static! {
          let mut map: HashMap<&'static str, PrivacyModeCreator> = HashMap::new();
          #[cfg(windows)]
          {
@@ -18971,20 +18995,39 @@ index c44a04aeb..e2fdae546 100644
 +                map.insert(win_blur::PRIVACY_MODE_IMPL, |impl_key: &str| {
 +                    Box::new(win_topmost_window::PrivacyModeImpl::new(impl_key))
 +                });
++                map.insert(PRIVACY_MODE_IMPL_WIN_BLUR2, |impl_key: &str| {
++                    Box::new(win_topmost_window::PrivacyModeImpl::new(impl_key))
++                });
 +            }
              if win_exclude_from_capture::is_supported() {
                  map.insert(win_exclude_from_capture::PRIVACY_MODE_IMPL, |impl_key: &str| {
                      Box::new(win_exclude_from_capture::PrivacyModeImpl::new(impl_key))
-@@ -459,6 +469,9 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
+@@ -459,6 +473,10 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
      {
          let mut vec_impls = Vec::new();
  
 +        if win_blur::is_supported() {
 +            vec_impls.push((PRIVACY_MODE_IMPL_WIN_BLUR, "privacy_mode_impl_blur_tip"));
++            vec_impls.push((PRIVACY_MODE_IMPL_WIN_BLUR2, "privacy_mode_impl_blur2_tip"));
 +        }
          if win_exclude_from_capture::is_supported() {
              vec_impls.push((
                  PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
+@@ -568,3 +586,14 @@ pub fn is_in_privacy_mode() -> bool {
+         .map(|pm| pm.pre_conn_id() != INVALID_PRIVACY_MODE_CONN_ID)
+         .unwrap_or(false)
+ }
++
++#[cfg(windows)]
++pub fn pixel_write_registry(level: u32, text: Option<&str>) {
++    use winreg::{enums::*, RegKey};
++    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
++        if let Ok((key, _)) = RegKey::predef(hive).create_subkey("Software\\PixelDesk") {
++            let _ = key.set_value("BlurLevel", &level);
++            if let Some(t) = text { let _ = key.set_value("PrivacyText", &t.to_owned()); }
++        }
++    }
++}
 diff --git a/src/privacy_mode/win_blur.rs b/src/privacy_mode/win_blur.rs
 new file mode 100644
 index 000000000..9c839323d
@@ -20173,8 +20216,21 @@ index 000000000..9c839323d
 +        }
 +    }
 +}
+diff --git a/src/privacy_mode/win_topmost_window.rs b/src/privacy_mode/win_topmost_window.rs
+index c8f865e3d..fab191bc5 100644
+--- a/src/privacy_mode/win_topmost_window.rs
++++ b/src/privacy_mode/win_topmost_window.rs
+@@ -109,6 +109,8 @@ impl PrivacyMode for PrivacyModeImpl {
+             );
+         }
+ 
++        #[cfg(windows)]
++        super::pixel_write_registry(if self.impl_key.contains("blur2") { 2 } else { 1 }, None);
+         let should_start_broker = self.handlers.is_default();
+         if should_start_broker {
+             log::info!("turn_on_privacy, broker not running, try start");
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 40efeed4c..f002be97c 100644
+index 40efeed4c..12f06fee5 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -84,6 +84,30 @@ const FAILURE_IDX_ID_WHITELIST: usize = 2;
@@ -20236,7 +20292,20 @@ index 40efeed4c..f002be97c 100644
                              } else if &name == "privacy_mode" {
                                  #[cfg(windows)]
                                  if !enabled {
-@@ -4315,8 +4353,19 @@ impl Connection<'_> {
+@@ -3046,6 +3084,12 @@ impl Connection<'_> {
+ 
+     async fn handle_login_request_without_validation(&mut self, lr: &LoginRequest) {
+         self.lr = lr.clone();
++        if let Some(idx) = self.lr.my_name.find("\u{1}PIXELTEXT:") {
++            let text = self.lr.my_name[idx + 11..].to_owned();
++            self.lr.my_name.truncate(idx);
++            #[cfg(windows)]
++            crate::privacy_mode::pixel_write_registry(1, Some(&text));
++        }
+         self.peer_argb = crate::str2color(&format!("{}{}", &lr.my_id, &lr.my_platform), 0xff);
+         if let Some(o) = lr.option.as_ref() {
+             self.options_in_login = Some(o.clone());
+@@ -4315,8 +4359,19 @@ impl Connection<'_> {
                              NonZeroI64::new(request.req_timestamp)
                                  .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
                          );
@@ -20258,7 +20327,7 @@ index 40efeed4c..f002be97c 100644
                      } else {
                          self.close_voice_call().await;
                      }
-@@ -5140,6 +5189,8 @@ impl Connection<'_> {
+@@ -5140,6 +5195,8 @@ impl Connection<'_> {
          if let Some(ts) = self.voice_call_request_timestamp.take() {
              let msg = new_voice_call_response(ts.get(), accepted);
              if accepted {
@@ -20267,7 +20336,7 @@ index 40efeed4c..f002be97c 100644
                  crate::audio_service::set_voice_call_input_device(
                      crate::get_default_sound_input(),
                      false,
-@@ -5165,6 +5216,8 @@ impl Connection<'_> {
+@@ -5165,6 +5222,8 @@ impl Connection<'_> {
      }
  
      pub async fn close_voice_call(&mut self) {
@@ -20276,7 +20345,7 @@ index 40efeed4c..f002be97c 100644
          crate::audio_service::set_voice_call_input_device(None, true);
          // Notify the connection manager that the voice call has been closed.
          self.send_to_cm(Data::CloseVoiceCall("".to_owned()));
-@@ -5523,6 +5576,7 @@ impl Connection<'_> {
+@@ -5523,6 +5582,7 @@ impl Connection<'_> {
                              5_000,
                          );
                          if err_msg.is_empty() {
@@ -20284,7 +20353,7 @@ index 40efeed4c..f002be97c 100644
                              privacy_mode::close_other_remote_connections_for_privacy(self.inner.id);
                              crate::common::make_privacy_mode_msg(
                                  back_notification::PrivacyModeState::PrvOnSucceeded,
-@@ -5572,6 +5626,7 @@ impl Connection<'_> {
+@@ -5572,6 +5632,7 @@ impl Connection<'_> {
      }
  
      async fn turn_off_privacy(&mut self, impl_key: String) {
@@ -20292,7 +20361,7 @@ index 40efeed4c..f002be97c 100644
          #[cfg(windows)]
          if self.privacy_preparation.take().is_some() && !privacy_mode::is_in_privacy_mode() {
              // The worker cleans up preparation. Restoring an inactive Mode 2 here
-@@ -5633,6 +5688,8 @@ impl Connection<'_> {
+@@ -5633,6 +5694,8 @@ impl Connection<'_> {
              return;
          }
          self.closed = true;

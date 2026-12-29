@@ -442,6 +442,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final phoneCtrl = TextEditingController(
         text: bind.mainGetLocalOption(key: 'pixel-profile-phone'));
     String logoData = bind.mainGetLocalOption(key: 'pixel-profile-logo');
+    final privacyTextCtrl = TextEditingController(
+        text: bind.mainGetLocalOption(key: 'pixel-privacy-text'));
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -483,6 +485,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   controller: phoneCtrl,
                   decoration: InputDecoration(
                       labelText: translate('Phone / WhatsApp'))),
+              TextField(
+                  controller: privacyTextCtrl,
+                  decoration: InputDecoration(
+                      labelText: translate('Privacy status text'),
+                      hintText: 'Work in progress')),
               const SizedBox(height: 8),
               Text(
                 translate(
@@ -506,6 +513,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     key: 'pixel-profile-phone', value: phoneCtrl.text.trim());
                 await bind.mainSetLocalOption(
                     key: 'pixel-profile-logo', value: logoData);
+                await bind.mainSetLocalOption(
+                    key: 'pixel-privacy-text',
+                    value: privacyTextCtrl.text.trim());
                 if (ctx.mounted) Navigator.pop(ctx);
                 showToast(translate('Saved'));
               },
