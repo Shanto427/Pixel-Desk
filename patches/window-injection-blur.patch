@@ -1,0 +1,144 @@
+diff --git a/WindowInjection/dllmain.cpp b/WindowInjection/dllmain.cpp
+index 0f07aab..61f60db 100644
+--- a/WindowInjection/dllmain.cpp
++++ b/WindowInjection/dllmain.cpp
+@@ -116,96 +116,44 @@ VOID OnPaintGdi(HWND hwnd, HDC hdc);
+ 
+ // https://faithlife.codes/blog/2008/09/displaying_a_splash_screen_with_c_part_i/
+ // https://stackoverflow.com/a/66238748/1926020
+-VOID OnPaintGdiPlus(HWND hwnd, HDC hdc);
+-
+-BOOL IsWindowsVersionOrGreater(
+-	DWORD os_major,
+-	DWORD os_minor,
+-	DWORD build_number,
+-	WORD service_pack_major,
+-	WORD service_pack_minor);
+-HRESULT SetDwmBoolWindowAttribute(HWND hwnd, DWMWINDOWATTRIBUTE attribute, BOOL enabled);
+-HWND CreateWin(HMODULE hModule, UINT zbid, const TCHAR* title, const TCHAR* classname, const RECT& monitorRect);
+-bool CreatePrivacyWindows(HMODULE hModule, UINT zbid, bool showWindows);
+-bool RefreshPrivacyWindows(HMODULE hModule, UINT zbid);
+-void SchedulePrivacyWindowRefresh();
+-bool HandlePrivacyThreadMessage(UINT message);
+-bool PostPrivacyThreadMessage(UINT message, bool reportError);
+-DWORD GetPrivacyWindowThreadId();
+-bool RemovePrivacyWindow(HWND hwnd);
+-bool DestroyPrivacyWindowsFrom(size_t begin);
+-HWND FailCreatedWindow(HWND hwnd, const TCHAR* caption);
+-void SetPrivacyWindowsVisible(bool visible);
+-void DebugLogLastError(const TCHAR* caption);
+-DWORD FinishPrivacyThread(DWORD result);
+-
+-LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
++VOID OnPaintGdiPlus(HWND hwnd, HDC hdc)
+ {
+-	switch (message)
+-	{
+-	case WM_CREATE:
+-		break;
+-
+-	case WM_DESTROY:
+-		if (!g_refreshing_windows && !g_shutting_down_windows)
+-		{
+-			if (FALSE != IsWindowVisible(hwnd))
+-			{
+-				g_show_windows_after_refresh = true;
+-			}
+-			if (RemovePrivacyWindow(hwnd))
+-			{
+-				SchedulePrivacyWindowRefresh();
+-			}
+-		}
+-		break;
+-	case WM_DISPLAYCHANGE:
+-	case WM_SETTINGCHANGE:
+-		SchedulePrivacyWindowRefresh();
+-		break;
+-	case WM_RUSTDESK_REFRESH_WINDOWS:
+-	case WM_RUSTDESK_SHOW_WINDOWS:
+-	case WM_RUSTDESK_HIDE_WINDOWS:
+-		(void)HandlePrivacyThreadMessage(message);
+-		break;
+-
+-	case WM_WINDOWPOSCHANGING:
+-		return 0;
+-	case WM_CLOSE:
+-		HANDLE myself;
+-		myself = OpenProcess(PROCESS_ALL_ACCESS, false, GetCurrentProcessId());
+-		TerminateProcess(myself, 0);
+-		return true;
+-
+-	case WM_PAINT:
+-		{
+-			// paint a pretty picture
+-			PAINTSTRUCT ps;
+-			HDC hdc = BeginPaint(hwnd, &ps);
+-			if (hdc)
+-			{
+-				// OnPaintGdi(hwnd, hdc);
+-				OnPaintGdiPlus(hwnd, hdc);
+-				EndPaint(hwnd, &ps);
+-			}
+-		}
+-		break;
+-
+-	default:
+-		break;
+-	}
+-
+-	return DefWindowProc(hwnd, message, wParam, lParam);
++	if (!hdc) return;
++	RECT rc; if (FALSE == GetWindowRect(hwnd, &rc)) return;
++	int w = rc.right - rc.left, h = rc.bottom - rc.top;
++	if (w <= 0 || h <= 0) return;
++	// Capture screen behind window (window is WDA_EXCLUDEFROMCAPTURE).
++	HDC screen = GetDC(NULL);
++	HDC mem = CreateCompatibleDC(screen);
++	HBITMAP bmp = CreateCompatibleBitmap(screen, w, h);
++	HGDIOBJ old = SelectObject(mem, bmp);
++	BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
++	// Blur: downscale 4x then upscale with HALFTONE.
++	int sw = w / 4 > 0 ? w / 4 : 1, sh = h / 4 > 0 ? h / 4 : 1;
++	HDC smallDc = CreateCompatibleDC(screen);
++	HBITMAP smallBmp = CreateCompatibleBitmap(screen, sw, sh);
++	HGDIOBJ oldSmall = SelectObject(smallDc, smallBmp);
++	SetStretchBltMode(smallDc, HALFTONE);
++	StretchBlt(smallDc, 0, 0, sw, sh, mem, 0, 0, w, h, SRCCOPY);
++	SetStretchBltMode(hdc, HALFTONE);
++	StretchBlt(hdc, 0, 0, w, h, smallDc, 0, 0, sw, sh, SRCCOPY);
++	SelectObject(smallDc, oldSmall); DeleteObject(smallBmp); DeleteDC(smallDc);
++	SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(NULL, screen);
++	// Pixel Web branding + status, no disconnect instructions.
++	SetBkMode(hdc, TRANSPARENT);
++	SetTextColor(hdc, RGB(255, 255, 255));
++	HFONT font = CreateFontW(-64, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
++	HGDIOBJ oldFont = SelectObject(hdc, font);
++	RECT tr = {0, h/2 - 90, w, h/2};
++	DrawTextW(hdc, L"Pixel Web", -1, &tr, DT_CENTER | DT_SINGLELINE);
++	SelectObject(hdc, oldFont); DeleteObject(font);
++	HFONT font2 = CreateFontW(-28, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Nirmala UI");
++	oldFont = SelectObject(hdc, font2);
++	RECT tr2 = {0, h/2, w, h/2 + 50};
++	DrawTextW(hdc, L"\x0995\x09BE\x099C \x099A\x09B2\x099B\x09C7\x2026 / Work in progress", -1, &tr2, DT_CENTER | DT_SINGLELINE);
++	SelectObject(hdc, oldFont); DeleteObject(font2);
+ }
+ 
+-void ShowErrorMsg(const TCHAR* caption)
+-{
+-	DWORD code = GetLastError();
+-	TCHAR msg[256] = { 0, };
+-	FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+-		NULL, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+-		msg, (sizeof(msg) / sizeof(msg[0])), NULL);
+-
+ #ifdef WINDOWINJECTION_EXPORTS
+ 	TCHAR buf[1024] = { 0, };
+ 	_sntprintf_s(buf, sizeof(buf) / sizeof(buf[0]), _TRUNCATE, _T("%s: %s, code 0x%x\n"), caption, msg, code);
+@@ -363,6 +311,7 @@ HWND CreateWin(HMODULE hModule, UINT zbid, const TCHAR* title, const TCHAR* clas
+ 		(void)SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+ 	}
+ 
++	SetTimer(hwnd, 1, 150, NULL);
+ 	if (FALSE == UpdateWindow(hwnd))
+ 	{
+ 		return FailCreatedWindow(hwnd, _T("UpdateWindow"));

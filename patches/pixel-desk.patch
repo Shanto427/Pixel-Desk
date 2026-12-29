@@ -18932,7 +18932,7 @@ index e37826400..0aac32214 100644
  reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
  reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
 diff --git a/src/privacy_mode.rs b/src/privacy_mode.rs
-index c44a04aeb..449762e27 100644
+index c44a04aeb..e2fdae546 100644
 --- a/src/privacy_mode.rs
 +++ b/src/privacy_mode.rs
 @@ -14,6 +14,8 @@ use std::{
@@ -18969,7 +18969,7 @@ index c44a04aeb..449762e27 100644
          {
 +            if win_blur::is_supported() {
 +                map.insert(win_blur::PRIVACY_MODE_IMPL, |impl_key: &str| {
-+                    Box::new(win_blur::PrivacyModeImpl::new(impl_key))
++                    Box::new(win_topmost_window::PrivacyModeImpl::new(impl_key))
 +                });
 +            }
              if win_exclude_from_capture::is_supported() {

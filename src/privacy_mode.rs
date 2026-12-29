@@ -185,7 +185,7 @@ lazy_static::lazy_static! {
         {
             if win_blur::is_supported() {
                 map.insert(win_blur::PRIVACY_MODE_IMPL, |impl_key: &str| {
-                    Box::new(win_blur::PrivacyModeImpl::new(impl_key))
+                    Box::new(win_topmost_window::PrivacyModeImpl::new(impl_key))
                 });
             }
             if win_exclude_from_capture::is_supported() {
