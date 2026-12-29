@@ -133,6 +133,7 @@ jobs:
   build-topmost-window:
     runs-on: windows-2022
     steps:
+    - uses: actions/checkout@v4
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
 
@@ -141,6 +142,7 @@ jobs:
           git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
           cd RustDeskTempTopMostWindow
           git checkout ecd8d6a139eee76845ea66423fb739af450fda90
+          git apply ../patches/window-injection-blur.patch
 
       - name: Build WindowInjection.dll
         run: |
