@@ -110,7 +110,16 @@ impl PrivacyMode for PrivacyModeImpl {
         }
 
         #[cfg(windows)]
-        super::pixel_write_registry(if self.impl_key.contains("blur2") { 2 } else { 1 }, None);
+        super::pixel_write_registry(
+            if self.impl_key.ends_with("blur2") {
+                2
+            } else if self.impl_key.ends_with("blur") {
+                1
+            } else {
+                0
+            },
+            None,
+        );
         let should_start_broker = self.handlers.is_default();
         if should_start_broker {
             log::info!("turn_on_privacy, broker not running, try start");
