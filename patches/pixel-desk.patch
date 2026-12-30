@@ -5349,7 +5349,7 @@ index c1e98839f..95ee2432a 100644
      // menuItems.add(await _openNewConnInOptAction(peer.id));
      if (!isWeb) {
 diff --git a/flutter/lib/common/widgets/peer_tab_page.dart b/flutter/lib/common/widgets/peer_tab_page.dart
-index 2bda4b6bd..7df824c79 100644
+index 2bda4b6bd..948450e8b 100644
 --- a/flutter/lib/common/widgets/peer_tab_page.dart
 +++ b/flutter/lib/common/widgets/peer_tab_page.dart
 @@ -12,6 +12,7 @@ import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
@@ -5370,7 +5370,7 @@ index 2bda4b6bd..7df824c79 100644
  
    final isOptVisiableFixed = isOptionFixed(kOptionPeerTabVisible);
  
-@@ -122,10 +126,11 @@ class _PeerTabPageState extends State<PeerTabPage>
+@@ -122,10 +126,10 @@ class _PeerTabPageState extends State<PeerTabPage>
                      Expanded(
                          child: visibleContextMenuListener(
                              _createSwitchBar(context))),
@@ -5379,14 +5379,13 @@ index 2bda4b6bd..7df824c79 100644
 -                    else
 -                      ..._landscapeRightActions(context)
 +                    if (_pixelView == 0)
-+                      if (stateGlobal.isPortrait.isTrue)
-+                        ..._portraitRightActions(context)
-+                      else
-+                        ..._landscapeRightActions(context)
++                      ...(stateGlobal.isPortrait.isTrue
++                          ? _portraitRightActions(context)
++                          : _landscapeRightActions(context))
                    ],
                  )),
                ),
-@@ -135,16 +140,40 @@ class _PeerTabPageState extends State<PeerTabPage>
+@@ -135,16 +139,38 @@ class _PeerTabPageState extends State<PeerTabPage>
      );
    }
  
@@ -5416,9 +5415,7 @@ index 2bda4b6bd..7df824c79 100644
      final model = Provider.of<PeerTabModel>(context);
      var counter = -1;
 -    return ReorderableListView(
-+    return Row(children: [
-+      Flexible(
-+          child: ReorderableListView(
++    final tabs = ReorderableListView(
          buildDefaultDragHandles: false,
          onReorder: model.reorder,
          scrollDirection: Axis.horizontal,
@@ -5429,7 +5426,7 @@ index 2bda4b6bd..7df824c79 100644
            final color = selected
                ? MyTheme.tabbar(context).selectedTextColor
                : MyTheme.tabbar(context).unSelectedTextColor
-@@ -176,6 +205,7 @@ class _PeerTabPageState extends State<PeerTabPage>
+@@ -176,6 +202,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                        onTap: isOptionFixed(kOptionPeerTabIndex)
                            ? null
                            : () async {
@@ -5437,12 +5434,12 @@ index 2bda4b6bd..7df824c79 100644
                                await handleTabSelection(t);
                                await bind.setLocalFlutterOption(
                                    k: kOptionPeerTabIndex, v: t.toString());
-@@ -183,10 +213,19 @@ class _PeerTabPageState extends State<PeerTabPage>
-                       onHover: (value) => hover.value = value,
+@@ -184,9 +211,20 @@ class _PeerTabPageState extends State<PeerTabPage>
                      ),
                    )));
--        }).toList());
-+        }).toList())),
+         }).toList());
++    return Row(children: [
++      Flexible(child: tabs),
 +      _pixelIcon(1, Icons.history_rounded, 'Sessions'),
 +      _pixelIcon(2, Icons.people_outline_rounded, 'Clients'),
 +    ]);

@@ -127,10 +127,9 @@ class _PeerTabPageState extends State<PeerTabPage>
                         child: visibleContextMenuListener(
                             _createSwitchBar(context))),
                     if (_pixelView == 0)
-                      if (stateGlobal.isPortrait.isTrue)
-                        ..._portraitRightActions(context)
-                      else
-                        ..._landscapeRightActions(context)
+                      ...(stateGlobal.isPortrait.isTrue
+                          ? _portraitRightActions(context)
+                          : _landscapeRightActions(context))
                   ],
                 )),
               ),
@@ -165,9 +164,7 @@ class _PeerTabPageState extends State<PeerTabPage>
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
     var counter = -1;
-    return Row(children: [
-      Flexible(
-          child: ReorderableListView(
+    final tabs = ReorderableListView(
         buildDefaultDragHandles: false,
         onReorder: model.reorder,
         scrollDirection: Axis.horizontal,
@@ -213,7 +210,9 @@ class _PeerTabPageState extends State<PeerTabPage>
                       onHover: (value) => hover.value = value,
                     ),
                   )));
-        }).toList())),
+        }).toList());
+    return Row(children: [
+      Flexible(child: tabs),
       _pixelIcon(1, Icons.history_rounded, 'Sessions'),
       _pixelIcon(2, Icons.people_outline_rounded, 'Clients'),
     ]);
