@@ -213,7 +213,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                       onHover: (value) => hover.value = value,
                     ),
                   )));
-        }).toList()),
+        }).toList())),
       _pixelIcon(1, Icons.history_rounded, 'Sessions'),
       _pixelIcon(2, Icons.people_outline_rounded, 'Clients'),
     ]);

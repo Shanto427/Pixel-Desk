@@ -5349,7 +5349,7 @@ index c1e98839f..95ee2432a 100644
      // menuItems.add(await _openNewConnInOptAction(peer.id));
      if (!isWeb) {
 diff --git a/flutter/lib/common/widgets/peer_tab_page.dart b/flutter/lib/common/widgets/peer_tab_page.dart
-index 2bda4b6bd..c31ab841e 100644
+index 2bda4b6bd..7df824c79 100644
 --- a/flutter/lib/common/widgets/peer_tab_page.dart
 +++ b/flutter/lib/common/widgets/peer_tab_page.dart
 @@ -12,6 +12,7 @@ import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
@@ -5442,7 +5442,7 @@ index 2bda4b6bd..c31ab841e 100644
                      ),
                    )));
 -        }).toList());
-+        }).toList()),
++        }).toList())),
 +      _pixelIcon(1, Icons.history_rounded, 'Sessions'),
 +      _pixelIcon(2, Icons.people_outline_rounded, 'Clients'),
 +    ]);
