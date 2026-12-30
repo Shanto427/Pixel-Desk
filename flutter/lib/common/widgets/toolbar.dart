@@ -446,6 +446,174 @@ void showWaylandKeyboardInputWarningDialog(
   unawaited(dialogFuture.whenComplete(() => dialogClosed = true));
 }
 
+/// Pixel Desk PC health: only information the peer/session already
+/// reports (PeerInfo, connection state, quality monitor). RAM, disk and
+/// Windows version are not sent by the peer, so they are not shown here;
+/// disk space is available via Toolbox > Disk space.
+void _showPcHealthDialog(String id, FFI ffi) {
+  final pi = ffi.ffiModel.pi;
+  final quality = ffi.qualityMonitorModel.data;
+  final display = pi.tryGetDisplay();
+  final privacyImpl =
+      Get.isRegistered<RxString>(tag: PrivacyModeState.tag(id))
+          ? PrivacyModeState.find(id).value
+          : '';
+  String orDash(String? value) =>
+      (value == null || value.isEmpty) ? '-' : value;
+  final rows = <List<String>>[
+    ['Device', orDash(pi.hostname)],
+    ['User', orDash(pi.username)],
+    ['Platform', orDash(pi.platform)],
+    ['Pixel Desk version', orDash(pi.version)],
+    [
+      'Connection',
+      ffi.ffiModel.direct == null
+          ? '-'
+          : (ffi.ffiModel.direct! ? 'Direct' : 'Relay')
+    ],
+    ['Stream', orDash(ffi.ffiModel.cachedPeerData.streamType)],
+    ['Displays', '${pi.displays.length}'],
+    if (display != null)
+      ['Current display', '${display.width} x ${display.height}'],
+    ['FPS', orDash(quality.fps)],
+    ['Speed', orDash(quality.speed)],
+    ['Delay', quality.delay == null ? '-' : '${quality.delay} ms'],
+    ['Codec', orDash(quality.codecFormat)],
+    [
+      'Privacy / Blur',
+      privacyImpl.isEmpty ? 'Off' : translate('${privacyImpl}_tip')
+    ],
+    if (pi.platform == kPeerPlatformWindows)
+      ['Installed', pi.isInstalled ? 'Yes' : 'No (portable)'],
+  ];
+  ffi.dialogManager.show((setState, close, context) {
+    return CustomAlertDialog(
+      title: Text(translate('PC health')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: rows
+            .map((row) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(translate(row[0]),
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 24),
+                      Flexible(
+                          child: Text(row[1], textAlign: TextAlign.right)),
+                    ],
+                  ),
+                ))
+            .toList(),
+      ),
+      actions: [
+        dialogButton('Close', onPressed: close, isOutline: true),
+      ],
+      onCancel: close,
+    );
+  });
+}
+
+/// Pixel Desk toolbox: fixed, safe maintenance commands for a Windows
+/// peer. There is no channel to run a command inside the remote-desktop
+/// session, and the terminal is a separate session/window, so the chosen
+/// command is copied to the controller clipboard and the terminal is
+/// opened; the user pastes it there and presses Enter. Nothing is typed
+/// into the client's desktop, where focus could be in the wrong app.
+void _showToolboxDialog(FFI ffi, VoidCallback openTerminal) {
+  // [title, description, fixed PowerShell command] — peer terminal
+  // default shell on Windows is PowerShell (terminal_helper.rs).
+  final tools = <List<String>>[
+    [
+      'Temp clean',
+      'Delete temporary files of the signed-in user.',
+      "Remove-Item \"\$env:TEMP\\*\" -Recurse -Force -ErrorAction SilentlyContinue; Write-Host 'Temp clean done'",
+    ],
+    [
+      'DNS flush',
+      'Clear the DNS resolver cache.',
+      'ipconfig /flushdns',
+    ],
+    [
+      'Network fix',
+      'Flush DNS and reset Winsock. Needs a PC restart to finish; the connection may drop after restart.',
+      "ipconfig /flushdns; netsh winsock reset; Write-Host 'Restart the PC to finish network fix'",
+    ],
+    [
+      'Disk space',
+      'Show used/free space of every drive (read-only).',
+      "Get-PSDrive -PSProvider FileSystem | Select-Object Name,@{n='UsedGB';e={[math]::Round(\$_.Used/1GB,1)}},@{n='FreeGB';e={[math]::Round(\$_.Free/1GB,1)}}",
+    ],
+    [
+      'Windows Update check',
+      'List pending Windows updates (read-only, can take a few minutes).',
+      "(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0').Updates | Select-Object Title",
+    ],
+  ];
+  ffi.dialogManager.show((setState, close, context) {
+    return CustomAlertDialog(
+      title: Text(translate('Toolbox')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(translate(
+              'Pick a tool. Its fixed command is copied and the terminal opens — paste it there and press Enter.')),
+          const SizedBox(height: 8),
+          ...tools.map((tool) => ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(translate(tool[0])),
+                subtitle: Text(translate(tool[1])),
+                onTap: () {
+                  close();
+                  _confirmToolboxCommand(ffi, tool, openTerminal);
+                },
+              )),
+        ],
+      ),
+      actions: [
+        dialogButton('Cancel', onPressed: close, isOutline: true),
+      ],
+      onCancel: close,
+    );
+  });
+}
+
+void _confirmToolboxCommand(
+    FFI ffi, List<String> tool, VoidCallback openTerminal) {
+  ffi.dialogManager.show((setState, close, context) {
+    return CustomAlertDialog(
+      title: Text(translate(tool[0])),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(translate(tool[1])),
+          const SizedBox(height: 8),
+          SelectableText(tool[2],
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+          const SizedBox(height: 8),
+          Text(translate(
+              'This replaces your clipboard with the command and opens the terminal. Paste (Ctrl+V) in the terminal and press Enter to run it on the client PC.')),
+        ],
+      ),
+      actions: [
+        dialogButton('Cancel', onPressed: close, isOutline: true),
+        dialogButton('Open terminal and copy command', onPressed: () async {
+          close();
+          await Clipboard.setData(ClipboardData(text: tool[2]));
+          openTerminal();
+          showToast(translate(
+              'Command copied - paste it in the terminal and press Enter'));
+        }),
+      ],
+      onCancel: close,
+    );
+  }, clickMaskDismiss: false, backDismiss: false);
+}
+
 List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
   final ffiModel = ffi.ffiModel;
   final pi = ffiModel.pi;
@@ -516,12 +684,8 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
             ? null
             : () async {
                 Future<void> sendClipboardKeystrokes() async {
-                  ClipboardData? data =
-                      await Clipboard.getData(Clipboard.kTextPlain);
-                  if (data != null && data.text != null) {
-                    bind.sessionInputString(
-                        sessionId: sessionId, value: data.text ?? "");
-                  }
+                  // Pixel Desk secure paste, with the blur-off warning.
+                  await ffi.inputModel.securePasteFromClipboard(ffi);
                 }
 
                 final allowWaylandKeyboard = mainGetPeerBoolOptionSync(
@@ -781,26 +945,100 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
                 // this guard the second shortcut press during the 30s
                 // cooldown still fires sessionTakeScreenshot.
                 if (ffi.ffiModel.timerScreenshot != null) return;
-                if (pi.currentDisplay == kAllDisplayValue) {
-                  msgBox(
-                      sessionId,
-                      'custom-nook-nocancel-hasclose-info',
-                      'Take screenshot',
-                      'screenshot-merged-screen-not-supported-tip',
-                      '',
-                      ffi.dialogManager);
+                void takeScreenshot() {
+                  if (pi.currentDisplay == kAllDisplayValue) {
+                    msgBox(
+                        sessionId,
+                        'custom-nook-nocancel-hasclose-info',
+                        'Take screenshot',
+                        'screenshot-merged-screen-not-supported-tip',
+                        '',
+                        ffi.dialogManager);
+                  } else {
+                    bind.sessionTakeScreenshot(
+                        sessionId: sessionId, display: pi.currentDisplay);
+                    ffi.ffiModel.timerScreenshot =
+                        Timer(Duration(seconds: 30), () {
+                      ffi.ffiModel.timerScreenshot = null;
+                    });
+                  }
+                }
+
+                // Pixel Desk: warn when privacy/blur is active — the shot
+                // may show the blurred screen, or capture content the
+                // client cannot see.
+                final privacyImpl =
+                    Get.isRegistered<RxString>(tag: PrivacyModeState.tag(id))
+                        ? PrivacyModeState.find(id).value
+                        : '';
+                if (privacyImpl.isEmpty) {
+                  takeScreenshot();
                 } else {
-                  bind.sessionTakeScreenshot(
-                      sessionId: sessionId, display: pi.currentDisplay);
-                  ffi.ffiModel.timerScreenshot =
-                      Timer(Duration(seconds: 30), () {
-                    ffi.ffiModel.timerScreenshot = null;
-                  });
+                  ffi.dialogManager.show((setState, close, context) {
+                    return CustomAlertDialog(
+                      title: Text(translate('Take screenshot')),
+                      content: Text(translate(
+                          'Privacy/Blur is active. The screenshot may show the blurred screen, or capture content the client cannot see. Continue?')),
+                      actions: [
+                        dialogButton('Cancel',
+                            onPressed: close, isOutline: true),
+                        dialogButton('Take screenshot', onPressed: () {
+                          close();
+                          takeScreenshot();
+                        }),
+                      ],
+                      onCancel: close,
+                    );
+                  }, clickMaskDismiss: false, backDismiss: false);
                 }
               },
         actionId: kShortcutActionScreenshot,
       ));
     }
+  }
+  // Pixel Desk: annotation = stock whiteboard ("Show my cursor"), also
+  // available in the desktop keyboard menu; exposed here too.
+  if (isDefaultConn &&
+      [kPeerPlatformWindows, kPeerPlatformMacOS, kPeerPlatformLinux]
+          .contains(pi.platform)) {
+    v.add(TTextMenu(
+      child: Text(translate('Annotation (show my cursor)')),
+      trailingIcon: ffiModel.showMyCursor
+          ? Icon(Icons.check, color: MyTheme.accent)
+          : null,
+      onPressed: () async {
+        await bind.sessionToggleOption(
+            sessionId: sessionId, value: kOptionToggleShowMyCursor);
+        final showMyCursor = await bind.sessionGetToggleOption(
+                sessionId: sessionId, arg: kOptionToggleShowMyCursor) ??
+            !ffiModel.showMyCursor;
+        ffiModel.setShowMyCursor(showMyCursor);
+        // Same rule as the keyboard menu: showing my cursor forces
+        // view-only so the remote cannot be controlled while annotating.
+        if (showMyCursor && !ffiModel.viewOnly) {
+          await bind.sessionToggleOption(
+              sessionId: sessionId, value: kOptionToggleViewOnly);
+          final viewOnly = await bind.sessionGetToggleOption(
+              sessionId: sessionId, arg: kOptionToggleViewOnly);
+          ffiModel.setViewOnly(id, viewOnly ?? true);
+        }
+      },
+    ));
+  }
+  // Pixel Desk: PC health panel (only data the peer already reports).
+  if (isDefaultConn) {
+    v.add(TTextMenu(
+      child: Text(translate('PC health')),
+      onPressed: () => _showPcHealthDialog(id, ffi),
+    ));
+  }
+  // Pixel Desk: toolbox of fixed maintenance commands (Windows peer).
+  if (isDefaultConn && isDesktop && pi.platform == kPeerPlatformWindows) {
+    v.add(TTextMenu(
+      child: Text(translate('Toolbox')),
+      onPressed: () =>
+          _showToolboxDialog(ffi, () => connectWithToken(isTerminal: true)),
+    ));
   }
   // fingerprint
   if (!(isDesktop || isWebDesktop)) {

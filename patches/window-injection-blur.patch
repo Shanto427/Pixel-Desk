@@ -1,5 +1,5 @@
 diff --git a/WindowInjection/dllmain.cpp b/WindowInjection/dllmain.cpp
-index 0f07aab..243f09d 100644
+index 0f07aab..2bd8ac0 100644
 --- a/WindowInjection/dllmain.cpp
 +++ b/WindowInjection/dllmain.cpp
 @@ -10,6 +10,7 @@
@@ -10,7 +10,7 @@ index 0f07aab..243f09d 100644
  
  #pragma comment(lib, "gdi32.lib")
  
-@@ -139,6 +140,58 @@ void SetPrivacyWindowsVisible(bool visible);
+@@ -139,6 +140,271 @@ void SetPrivacyWindowsVisible(bool visible);
  void DebugLogLastError(const TCHAR* caption);
  DWORD FinishPrivacyThread(DWORD result);
  
@@ -36,6 +36,219 @@ index 0f07aab..243f09d 100644
 +		}
 +	}
 +	return level;
++}
++
++// Pixel Desk: custom privacy logo. The host writes the controller's logo as
++// bare base64 (no data-URI prefix) to Software\PixelDesk\PrivacyLogo, HKLM
++// first with HKCU fallback, mirroring BlurLevel/PrivacyText above. The value
++// is re-read at most once a second and the decoded bitmap is cached until
++// the value changes (length + FNV-1a hash), so the steady logo is not
++// re-decoded on every 150ms repaint. Missing/empty/invalid values fall back
++// to the embedded Pixel Web logo. Drawn directly over the blur, no
++// background box.
++static bool PixelReadPrivacyLogo(std::vector<wchar_t>& out)
++{
++	out.clear();
++	// Host caps the logo at 200k base64 chars; allow some headroom only.
++	const DWORD maxBytes = (300000 + 1) * sizeof(wchar_t);
++	for (int i = 0; i < 2; i++) {
++		HKEY key = NULL;
++		if (RegOpenKeyExW(i == 0 ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, L"Software\\PixelDesk", 0, KEY_READ, &key) != ERROR_SUCCESS) {
++			continue;
++		}
++		DWORD type = 0, cb = 0;
++		bool ok = false;
++		if (RegQueryValueExW(key, L"PrivacyLogo", NULL, &type, NULL, &cb) == ERROR_SUCCESS
++			&& (type == REG_SZ || type == REG_EXPAND_SZ)
++			&& cb >= sizeof(wchar_t) && cb <= maxBytes) {
++			out.assign(cb / sizeof(wchar_t) + 1, L'\0');
++			DWORD cb2 = cb;
++			if (RegQueryValueExW(key, L"PrivacyLogo", NULL, &type, (LPBYTE)out.data(), &cb2) == ERROR_SUCCESS
++				&& out[0] != L'\0') {
++				ok = true;
++			}
++		}
++		RegCloseKey(key);
++		if (ok) {
++			return true;
++		}
++		out.clear();
++	}
++	return false;
++}
++
++static unsigned long long PixelLogoHash(const wchar_t* text, size_t len)
++{
++	unsigned long long hash = 14695981039346656037ULL;
++	for (size_t i = 0; i < len; i++) {
++		hash ^= (unsigned long long)(unsigned short)text[i];
++		hash *= 1099511628211ULL;
++	}
++	hash ^= (unsigned long long)len;
++	return hash != 0 ? hash : 1;
++}
++
++static bool PixelBase64Decode(const wchar_t* text, size_t len, std::vector<unsigned char>& out)
++{
++	out.clear();
++	out.reserve(len * 3 / 4 + 3);
++	int val = 0, valb = -8;
++	bool padding = false;
++	for (size_t i = 0; i < len; i++) {
++		wchar_t c = text[i];
++		if (c == L' ' || c == L'\r' || c == L'\n' || c == L'\t') {
++			continue;
++		}
++		if (c == L'=') {
++			padding = true;
++			continue;
++		}
++		if (padding) {
++			return false;
++		}
++		int digit;
++		if (c >= L'A' && c <= L'Z') digit = c - L'A';
++		else if (c >= L'a' && c <= L'z') digit = c - L'a' + 26;
++		else if (c >= L'0' && c <= L'9') digit = c - L'0' + 52;
++		else if (c == L'+') digit = 62;
++		else if (c == L'/') digit = 63;
++		else return false;
++		val = (val << 6) + digit;
++		valb += 6;
++		if (valb >= 0) {
++			out.push_back((unsigned char)((val >> valb) & 0xFF));
++			val &= (1 << valb) - 1;
++			valb -= 8;
++			if (out.size() > 2 * 1024 * 1024) {
++				return false;
++			}
++		}
++	}
++	return !out.empty();
++}
++
++// The stream (and its HGLOBAL, freed on stream release) must stay alive for
++// the bitmap's whole lifetime, so both are cached alongside it.
++struct PixelLogoImage
++{
++	Gdiplus::Bitmap* bmp = nullptr;
++	IStream* stream = NULL;
++};
++
++static void PixelFreeLogoImage(PixelLogoImage& img)
++{
++	delete img.bmp;
++	img.bmp = nullptr;
++	if (img.stream) {
++		img.stream->Release();
++		img.stream = NULL;
++	}
++}
++
++static bool PixelLoadLogoImage(const unsigned char* data, size_t len, PixelLogoImage& img)
++{
++	img.bmp = nullptr;
++	img.stream = NULL;
++	if (!data || len == 0) {
++		return false;
++	}
++	HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
++	if (!hg) {
++		return false;
++	}
++	void* mem = GlobalLock(hg);
++	if (!mem) {
++		GlobalFree(hg);
++		return false;
++	}
++	memcpy(mem, data, len);
++	GlobalUnlock(hg);
++	IStream* stream = NULL;
++	if (FAILED(CreateStreamOnHGlobal(hg, TRUE, &stream)) || !stream) {
++		GlobalFree(hg);
++		return false;
++	}
++	Gdiplus::Bitmap* bmp = Gdiplus::Bitmap::FromStream(stream);
++	if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok
++		|| bmp->GetWidth() == 0 || bmp->GetHeight() == 0
++		|| bmp->GetWidth() > 8192 || bmp->GetHeight() > 8192) {
++		delete bmp;
++		stream->Release();
++		return false;
++	}
++	img.bmp = bmp;
++	img.stream = stream;
++	return true;
++}
++
++// Draws the (custom or embedded) logo centred over the blurred frame and
++// returns its drawn height. Cache access and drawing hold one lock so a
++// reload on one monitor cannot free the bitmap another monitor is drawing.
++static int PixelDrawPrivacyLogo(HDC frame, int w, int h)
++{
++	static SRWLOCK lock = SRWLOCK_INIT;
++	static PixelLogoImage custom;
++	static PixelLogoImage embedded;
++	static bool haveCustom = false;
++	static bool embeddedTried = false;
++	static bool gdiplusStarted = false;
++	static bool checked = false;
++	static size_t cachedLen = 0;
++	static unsigned long long cachedHash = 0;
++	static ULONGLONG lastCheck = 0;
++
++	AcquireSRWLockExclusive(&lock);
++	if (!gdiplusStarted) {
++		Gdiplus::GdiplusStartupInput gsi;
++		ULONG_PTR token = 0;
++		gdiplusStarted =
++			Gdiplus::GdiplusStartup(&token, &gsi, NULL) == Gdiplus::Ok;
++	}
++	int logoH = 0;
++	if (gdiplusStarted) {
++		ULONGLONG now = GetTickCount64();
++		if (!checked || now - lastCheck >= 1000) {
++			checked = true;
++			lastCheck = now;
++			std::vector<wchar_t> text;
++			bool present = PixelReadPrivacyLogo(text);
++			size_t len = present ? wcslen(text.data()) : 0;
++			unsigned long long hash =
++				present ? PixelLogoHash(text.data(), len) : 0;
++			if (len != cachedLen || hash != cachedHash) {
++				cachedLen = len;
++				cachedHash = hash;
++				PixelFreeLogoImage(custom);
++				haveCustom = false;
++				if (present) {
++					std::vector<unsigned char> bytes;
++					PixelLogoImage img;
++					if (PixelBase64Decode(text.data(), len, bytes)
++						&& PixelLoadLogoImage(bytes.data(), bytes.size(), img)) {
++						custom = img;
++						haveCustom = true;
++					}
++				}
++			}
++		}
++		Gdiplus::Bitmap* logo = haveCustom ? custom.bmp : nullptr;
++		if (!logo) {
++			if (!embeddedTried) {
++				embeddedTried = true;
++				PixelLoadLogoImage(g_pixel_logo_png, g_pixel_logo_png_len, embedded);
++			}
++			logo = embedded.bmp;
++		}
++		if (logo && logo->GetWidth() > 0) {
++			Gdiplus::Graphics graphics(frame);
++			graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
++			int lw = w / 3; if (lw > 560) lw = 560; if (lw < 240) lw = 240;
++			logoH = lw * (int)logo->GetHeight() / (int)logo->GetWidth();
++			graphics.DrawImage(logo, (w - lw) / 2, h / 2 - logoH / 2 - 30, lw, logoH);
++		}
++	}
++	ReleaseSRWLockExclusive(&lock);
++	return logoH;
 +}
 +
 +static VOID PixelPaintStock(HWND hwnd, HDC hdc)
@@ -69,7 +282,7 @@ index 0f07aab..243f09d 100644
  LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
  {
  	switch (message)
-@@ -177,6 +230,12 @@ LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
+@@ -177,6 +443,12 @@ LRESULT CALLBACK TrashParentWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
  		TerminateProcess(myself, 0);
  		return true;
  
@@ -82,7 +295,7 @@ index 0f07aab..243f09d 100644
  	case WM_PAINT:
  		{
  			// paint a pretty picture
-@@ -363,6 +422,8 @@ HWND CreateWin(HMODULE hModule, UINT zbid, const TCHAR* title, const TCHAR* clas
+@@ -363,6 +635,8 @@ HWND CreateWin(HMODULE hModule, UINT zbid, const TCHAR* title, const TCHAR* clas
  		(void)SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
  	}
  
@@ -91,7 +304,7 @@ index 0f07aab..243f09d 100644
  	if (FALSE == UpdateWindow(hwnd))
  	{
  		return FailCreatedWindow(hwnd, _T("UpdateWindow"));
-@@ -792,38 +853,69 @@ void OnPaintGdi(HWND hwnd, HDC hdc)
+@@ -792,38 +1066,45 @@ void OnPaintGdi(HWND hwnd, HDC hdc)
  
  VOID OnPaintGdiPlus(HWND hwnd, HDC hdc)
  {
@@ -107,6 +320,26 @@ index 0f07aab..243f09d 100644
 -		if (FALSE == GetClientRect(hwnd, &rcClient))
 -		{
 -			return;
+-		}
+-
+-		Gdiplus::Graphics graphics(hdc);
+-		graphics.Clear(Gdiplus::Color::Black);
+-
+-		const auto client_w = static_cast<Gdiplus::REAL>(rcClient.right - rcClient.left);
+-		const auto client_h = static_cast<Gdiplus::REAL>(rcClient.bottom - rcClient.top);
+-		const auto bmp_w = static_cast<Gdiplus::REAL>(bitmap->GetWidth());
+-		const auto bmp_h = static_cast<Gdiplus::REAL>(bitmap->GetHeight());
+-		const auto scale_w = client_w / bmp_w;
+-		const auto scale_h = client_h / bmp_h;
+-		const auto scale = scale_w < scale_h ? scale_w : scale_h;
+-		const auto dest_w = bmp_w * scale;
+-		const auto dest_h = bmp_h * scale;
+-		const auto dest_x = (client_w - dest_w) / 2.0f;
+-		const auto dest_y = (client_h - dest_h) / 2.0f;
+-		const Gdiplus::RectF dest = Gdiplus::RectF(dest_x, dest_y, dest_w, dest_h);
+-
+-		graphics.DrawImage(bitmap, dest);
+-	}
 +	if (!hdc) return;
 +	RECT rc; if (FALSE == GetWindowRect(hwnd, &rc)) return;
 +	int w = rc.right - rc.left, h = rc.bottom - rc.top;
@@ -135,49 +368,7 @@ index 0f07aab..243f09d 100644
 +	StretchBlt(frame, 0, 0, w, h, smallDc, 0, 0, sw, sh, SRCCOPY);
 +	SelectObject(smallDc, oldSmall); DeleteObject(smallBmp); DeleteDC(smallDc);
 +	SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
-+	static Gdiplus::Bitmap* logo = nullptr;
-+	static ULONG_PTR gdiplusToken = 0;
-+	if (!logo) {
-+		Gdiplus::GdiplusStartupInput gsi;
-+		Gdiplus::GdiplusStartup(&gdiplusToken, &gsi, NULL);
-+		HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, g_pixel_logo_png_len);
-+		if (hg) {
-+			void* mem2 = GlobalLock(hg);
-+			memcpy(mem2, g_pixel_logo_png, g_pixel_logo_png_len);
-+			GlobalUnlock(hg);
-+			IStream* stream = NULL;
-+			if (SUCCEEDED(CreateStreamOnHGlobal(hg, TRUE, &stream)) && stream) {
-+				logo = Gdiplus::Bitmap::FromStream(stream);
-+				stream->Release();
-+			} else { GlobalFree(hg); }
- 		}
--
--		Gdiplus::Graphics graphics(hdc);
--		graphics.Clear(Gdiplus::Color::Black);
--
--		const auto client_w = static_cast<Gdiplus::REAL>(rcClient.right - rcClient.left);
--		const auto client_h = static_cast<Gdiplus::REAL>(rcClient.bottom - rcClient.top);
--		const auto bmp_w = static_cast<Gdiplus::REAL>(bitmap->GetWidth());
--		const auto bmp_h = static_cast<Gdiplus::REAL>(bitmap->GetHeight());
--		const auto scale_w = client_w / bmp_w;
--		const auto scale_h = client_h / bmp_h;
--		const auto scale = scale_w < scale_h ? scale_w : scale_h;
--		const auto dest_w = bmp_w * scale;
--		const auto dest_h = bmp_h * scale;
--		const auto dest_x = (client_w - dest_w) / 2.0f;
--		const auto dest_y = (client_h - dest_h) / 2.0f;
--		const Gdiplus::RectF dest = Gdiplus::RectF(dest_x, dest_y, dest_w, dest_h);
--
--		graphics.DrawImage(bitmap, dest);
- 	}
-+	int logoH = 0;
-+	if (logo && logo->GetWidth() > 0) {
-+		Gdiplus::Graphics graphics(frame);
-+		graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-+		int lw = w / 3; if (lw > 560) lw = 560; if (lw < 240) lw = 240;
-+		logoH = lw * (int)logo->GetHeight() / (int)logo->GetWidth();
-+		graphics.DrawImage(logo, (w - lw) / 2, h / 2 - logoH / 2 - 30, lw, logoH);
-+	}
++	int logoH = PixelDrawPrivacyLogo(frame, w, h);
 +	SetBkMode(frame, TRANSPARENT);
 +	SetTextColor(frame, RGB(40, 40, 50));
 +	HFONT font2 = CreateFontW(-28, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");

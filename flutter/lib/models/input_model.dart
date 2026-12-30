@@ -25,6 +25,7 @@ import 'wheel_page_scroll.dart';
 import 'relative_mouse_model.dart';
 import 'wheel_notch_accumulator.dart';
 import '../common.dart';
+import '../common/shared_state.dart';
 import '../consts.dart';
 
 /// Mouse button enum.
@@ -410,30 +411,7 @@ class InputModel {
       // keystrokes. It is never synced to the client's clipboard, so the
       // client cannot retrieve it later (including Win+V history).
       if (action == kShortcutActionSendClipboardKeystrokes) {
-        unawaited(() async {
-          final data = await Clipboard.getData(Clipboard.kTextPlain);
-          final text = data?.text;
-          if (ffi.closed) return;
-          if (text != null && text.isNotEmpty) {
-            bind.sessionInputString(sessionId: sessionId, value: text);
-          } else {
-            // No text: the clipboard holds files/folders (or an image).
-            // Forward Ctrl+V so the file-clipboard paste happens in the
-            // client's Explorer. (The Rust matcher makes this distinction
-            // synchronously in map keyboard mode; this covers legacy mode.
-            // Apps that put both file paths as text and files on the
-            // clipboard will type the paths instead in legacy mode.)
-            bind.sessionInputKey(
-                sessionId: sessionId,
-                name: 'v',
-                down: false,
-                press: true,
-                alt: false,
-                ctrl: !isMacOS,
-                shift: false,
-                command: isMacOS);
-          }
-        }());
+        unawaited(securePasteFromClipboard(ffi));
         return;
       }
       ffi.shortcutModel.onTriggered(action);
@@ -525,6 +503,109 @@ class InputModel {
 
   /// Check if the connected server supports relative mouse mode.
   bool get isRelativeMouseModeSupported => _relativeMouse.isSupported;
+
+  bool _securePasteWarningOpen = false;
+
+  /// Pixel Desk secure paste: type the controller's clipboard text as
+  /// keystrokes. It is never synced to the client's clipboard, so the
+  /// client cannot retrieve it later (including Win+V history).
+  ///
+  /// If no privacy/blur mode is active on the client screen, warn first:
+  /// the typed text would be readable by the client. The user can enable
+  /// Blur 1 (when the peer supports it), paste anyway, or cancel.
+  Future<void> securePasteFromClipboard(FFI ffi) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (ffi.closed) return;
+    if (text == null || text.isEmpty) {
+      // No text: the clipboard holds files/folders (or an image).
+      // Forward Ctrl+V so the file-clipboard paste happens in the
+      // client's Explorer. (The Rust matcher makes this distinction
+      // synchronously in map keyboard mode; this covers legacy mode.
+      // Apps that put both file paths as text and files on the
+      // clipboard will type the paths instead in legacy mode.)
+      bind.sessionInputKey(
+          sessionId: sessionId,
+          name: 'v',
+          down: false,
+          press: true,
+          alt: false,
+          ctrl: !isMacOS,
+          shift: false,
+          command: isMacOS);
+      return;
+    }
+    final pasteValue = text;
+    void pasteText() =>
+        bind.sessionInputString(sessionId: sessionId, value: pasteValue);
+
+    var privacyImpl = '';
+    if (Get.isRegistered<RxString>(tag: PrivacyModeState.tag(ffi.id))) {
+      privacyImpl = PrivacyModeState.find(ffi.id).value;
+    }
+    // Any active privacy mode (Blur 1/2 or stock Mode 1/2) hides the
+    // typed text from the client, so no warning is needed.
+    if (privacyImpl.isNotEmpty) {
+      pasteText();
+      return;
+    }
+    if (_securePasteWarningOpen) return;
+
+    final impls = ffi.ffiModel.pi
+            .platformAdditions[kPlatformAdditionsSupportedPrivacyModeImpl]
+        as List<dynamic>?;
+    final blurAvailable =
+        ffi.ffiModel.permissions['privacy_mode'] != false &&
+            !ffi.ffiModel.viewOnly &&
+            (impls?.any((e) =>
+                    e is List && e.isNotEmpty && e[0] == kPrivacyModeImplBlur) ??
+                false);
+
+    _securePasteWarningOpen = true;
+    ffi.dialogManager.show((setState, close, context) {
+      void done() {
+        _securePasteWarningOpen = false;
+        close();
+      }
+
+      return CustomAlertDialog(
+        title: Text(translate('Blur is off')),
+        content: Text(translate(blurAvailable
+            ? 'Privacy blur is not active, so the client can read what you paste. Enable Blur 1 first?'
+            : 'Privacy blur is not active, so the client can read what you paste. Blur is not available for this device.')),
+        actions: [
+          dialogButton('Cancel', onPressed: done, isOutline: true),
+          dialogButton('Paste anyway',
+              onPressed: () {
+                done();
+                pasteText();
+              },
+              isOutline: true),
+          if (blurAvailable)
+            dialogButton('Enable Blur 1 and paste', onPressed: () async {
+              done();
+              bind.sessionTogglePrivacyMode(
+                  sessionId: sessionId,
+                  implKey: kPrivacyModeImplBlur,
+                  on: true);
+              // Wait until the peer reports Blur 1 active (max ~3s) so the
+              // text is not typed while the client screen is still clear.
+              for (var i = 0; i < 30 && !ffi.closed; i++) {
+                if (Get.isRegistered<RxString>(
+                        tag: PrivacyModeState.tag(ffi.id)) &&
+                    PrivacyModeState.find(ffi.id).value ==
+                        kPrivacyModeImplBlur) {
+                  break;
+                }
+                await Future.delayed(const Duration(milliseconds: 100));
+              }
+              if (!ffi.closed) pasteText();
+            }),
+        ],
+        onCancel: done,
+      );
+    }, clickMaskDismiss: false, backDismiss: false);
+  }
 
   InputModel(this.parent) {
     initSideButtonChannel();

@@ -1076,6 +1076,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
               child: Column(children: [
                 permissions(context),
                 password(context),
+                pixelWhitelist(),
                 _Card(title: '2FA', children: [tfa()]),
                 if (!isChangeIdDisabled())
                   _Card(title: 'ID', children: [changeId()]),
@@ -1486,6 +1487,64 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             if (usePassword) radios[2],
           ]);
         })));
+  }
+
+  // Pixel Desk: trusted whitelist. The host stores trusted controller IDs
+  // in the Config option 'pixel-trusted-keys' (JSON map id -> secret hash;
+  // see src/pixel_features.rs), so this must use mainGetOptionSync /
+  // mainSetOption (Config), not the LocalConfig binds. Only IDs are shown,
+  // never the stored hashes. Removing an ID revokes its passwordless
+  // login; it can be trusted again after a password-approved session.
+  Widget pixelWhitelist() {
+    Map<String, dynamic> readEntries() {
+      try {
+        final decoded =
+            jsonDecode(bind.mainGetOptionSync(key: 'pixel-trusted-keys'));
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+      return {};
+    }
+
+    final ids = readEntries().keys.toList()..sort();
+    return _Card(title: 'Whitelist', children: [
+      Padding(
+        padding: const EdgeInsets.only(left: _kContentHMargin),
+        child: Text(
+          translate(
+              'Trusted IDs can connect without a password. Remove an ID to revoke it.'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+      if (ids.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(left: _kContentHMargin, top: 8),
+          child: Text(translate('No trusted IDs'),
+              style: TextStyle(color: disabledTextColor(context, !locked))),
+        )
+      else
+        ...ids.map((id) => Row(
+              children: [
+                Expanded(child: Text(id)),
+                TextButton(
+                  onPressed: locked
+                      ? null
+                      : () async {
+                          // Re-read before writing so a host-side update
+                          // since this page built is not clobbered.
+                          final entries = readEntries()..remove(id);
+                          await bind.mainSetOption(
+                              key: 'pixel-trusted-keys',
+                              value: jsonEncode(entries));
+                          if (mounted) setState(() {});
+                          showToast(translate('Removed'));
+                        },
+                  child: Text(translate('Remove')),
+                ),
+              ],
+            ).marginOnly(left: _kContentHMargin)),
+    ]);
   }
 
   Widget more(BuildContext context) {

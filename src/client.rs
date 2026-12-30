@@ -2895,6 +2895,10 @@ pub struct LoginConfigHandler {
     pub enable_trusted_devices: bool,
     pub record_state: bool,
     pub record_permission: bool,
+    // Pixel Desk: session log entry opened for this handler.
+    pixel_session_started: bool,
+    // Pixel Desk: privacy (blur) mode was on at some point this session.
+    pixel_blur_used: bool,
 }
 
 impl Deref for LoginConfigHandler {
@@ -3021,6 +3025,8 @@ impl LoginConfigHandler {
         self.shared_password = shared_password;
         self.record_state = false;
         self.record_permission = true;
+        self.pixel_session_started = false;
+        self.pixel_blur_used = false;
 
         // `std::env::remove_var("IS_TERMINAL_ADMIN");` is called in `session_add_sync()` - `flutter_ffi.rs`.
         let is_terminal_admin = conn_type == ConnType::TERMINAL
@@ -3678,6 +3684,22 @@ impl LoginConfigHandler {
     /// * `username` - The name of the peer.
     /// * `pi` - The peer info.
     pub fn handle_peer_info(&mut self, pi: &PeerInfo) {
+        // Pixel Desk: peer info means the session is authenticated and
+        // live; open the session-log / address-book entry once.
+        if !self.pixel_session_started {
+            self.pixel_session_started = true;
+            self.pixel_blur_used = self.config.privacy_mode.v;
+            let name = if !pi.hostname.is_empty() {
+                pi.hostname.clone()
+            } else {
+                pi.username.clone()
+            };
+            crate::common::pixel_features::record_session_start(
+                &self.id,
+                &name,
+                self.config.privacy_mode.v,
+            );
+        }
         if !pi.version.is_empty() {
             self.version = hbb_common::get_version_number(&pi.version);
         }
@@ -3885,13 +3907,29 @@ impl LoginConfigHandler {
         } else {
             Default::default()
         };
+        let pixel_peer = pure_id.clone();
         let mut lr = LoginRequest {
             username: pure_id,
             password: password.into(),
             my_id,
             my_name: {
+                // Pixel Desk markers (see pixel_features): privacy text,
+                // trusted-login secret (preset-id machine only) and the
+                // blur logo. The host strips all of them before the name
+                // is shown or logged, and acts on them only after auth.
+                let mut name = display_name;
                 let t = LocalConfig::get_option("pixel-privacy-text");
-                if t.trim().is_empty() { display_name } else { format!("{}\u{1}PIXELTEXT:{}", display_name, t.trim()) }
+                let t = t.trim().replace('\u{1}', " ");
+                if !t.is_empty() {
+                    name = format!("{name}\u{1}PIXELTEXT:{t}");
+                }
+                if let Some(secret) = crate::common::pixel_features::controller_trust_secret(&pixel_peer) {
+                    name = format!("{name}\u{1}PIXELTRUST:{secret}");
+                }
+                if let Some(logo) = crate::common::pixel_features::controller_privacy_logo() {
+                    name = format!("{name}\u{1}PIXELLOGO:{logo}");
+                }
+                name
             },
             my_platform,
             option: self.get_option_message(true).into(),
@@ -3978,6 +4016,27 @@ impl LoginConfigHandler {
         self.restart_remote_device_at
             .map(|started_at| started_at.elapsed() < RESTART_REMOTE_DEVICE_GRACE)
             .unwrap_or(false)
+    }
+
+    /// Pixel Desk: note privacy (blur) mode was turned on this session,
+    /// so the log flag stays set even if it is off again at close.
+    pub fn pixel_mark_blur_used(&mut self) {
+        self.pixel_blur_used = true;
+    }
+
+    /// Pixel Desk: close this session's log entry, best effort. Called
+    /// from the io loop on every exit and from connection-error handling;
+    /// idempotent, and a missed call is still closed by the next session
+    /// start for the same peer.
+    pub fn pixel_session_end(&mut self) {
+        if self.pixel_session_started {
+            self.pixel_session_started = false;
+            crate::common::pixel_features::record_session_end(
+                &self.id,
+                Some(self.pixel_blur_used || self.config.privacy_mode.v),
+            );
+            self.pixel_blur_used = false;
+        }
     }
 
     pub fn get_conn_token(&self) -> Option<String> {
@@ -5089,6 +5148,15 @@ pub trait Interface: Send + Clone + 'static + Sized {
             let lc = lch.read().unwrap();
             (lc.is_restarting_remote_device(), lc.direct, lc.received)
         };
+        // Pixel Desk: close the session-log entry. The host service is
+        // already installed, so after a remote restart the existing
+        // "restarting" msgbox below drives the Flutter reconnect loop;
+        // `pixel-auto-reconnect-after-restart` = "N" opts out of it.
+        let is_restarting = is_restarting
+            && crate::common::pixel_features::auto_reconnect_after_restart();
+        if !is_restarting {
+            lch.write().unwrap().pixel_session_end();
+        }
         if is_restarting {
             log::info!("Restart remote device, suppress connection error: {err}");
             // Flutter treats this as a reconnect control event. The text is kept

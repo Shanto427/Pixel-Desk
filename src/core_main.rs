@@ -152,7 +152,23 @@ pub fn core_main() -> Option<CoreMainAction> {
     if _is_flutter_invoke_new_connection {
         return core_main_invoke_new_connection(std::env::args()).map(CoreMainAction::StartUi);
     }
-    let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);
+    // Pixel Desk: installation is mandatory on Windows. Any renamed exe
+    // launched with no arguments on a machine where Pixel Desk is not
+    // installed goes to the install page instead of the portable main
+    // window (previously only a filename ending in `install.exe` did).
+    // Service/installer/helper invocations all carry arguments and are
+    // unaffected; `--noinstall` still clears this below, and debug builds
+    // stay portable for development.
+    let pixel_force_install = cfg!(windows)
+        && !cfg!(debug_assertions)
+        && args.is_empty()
+        && !_is_elevate
+        && !_is_run_as_system
+        && !config::is_disable_installation()
+        && !crate::platform::is_installed();
+    let click_setup = cfg!(windows)
+        && args.is_empty()
+        && (crate::common::is_setup(&arg_exe) || pixel_force_install);
     if click_setup && !config::is_disable_installation() {
         args.push("--install".to_owned());
         flutter_args.push("--install".to_string());

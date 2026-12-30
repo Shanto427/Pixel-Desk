@@ -40,6 +40,9 @@ use crate::{
     ui_interface::{get_api_server as ui_get_api_server, get_option, set_option},
 };
 
+#[path = "pixel_features.rs"]
+pub mod pixel_features;
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum GrabState {
     Ready,
@@ -2651,14 +2654,27 @@ fn apply_pixel_desk_defaults() {
         builtin.insert(keys::OPTION_DISABLE_CHANGE_ID.to_owned(), "Y".to_owned());
     }
 
+    // The compiled-in Pixel Web preset id (see pixel_features) is what the
+    // trusted passwordless login checks against; it is not forced into the
+    // ID whitelist on its own, so connecting from another of the user's
+    // machines with ID + password keeps working. If a build-time whitelist
+    // is set, the preset id is merged in so it can never be locked out.
     let id_whitelist = option_env!("PIXEL_DESK_ID_WHITELIST")
         .map(str::trim)
         .filter(|v| !v.is_empty());
     if let Some(whitelist) = id_whitelist {
+        let whitelist = if whitelist
+            .split(',')
+            .any(|x| x.trim() == pixel_features::PIXEL_PRESET_ID)
+        {
+            whitelist.to_owned()
+        } else {
+            format!("{whitelist},{}", pixel_features::PIXEL_PRESET_ID)
+        };
         config::OVERWRITE_SETTINGS
             .write()
             .unwrap()
-            .insert(keys::OPTION_ID_WHITELIST.to_owned(), whitelist.to_owned());
+            .insert(keys::OPTION_ID_WHITELIST.to_owned(), whitelist);
     }
 }
 

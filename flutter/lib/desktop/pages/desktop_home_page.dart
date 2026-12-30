@@ -14,6 +14,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
+import 'package:flutter_hbb/desktop/pages/pixel_sessions_page.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/mcp/mcp_manager.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -58,6 +59,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   final GlobalKey _childKey = GlobalKey();
 
+  // Pixel Desk right-pane tab: 0 = Connect, 1 = Sessions, 2 = Clients.
+  int _pixelTab = 0;
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -96,6 +100,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       if (!isOutgoingOnly) buildPasswordBoard(context),
       if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
       buildProfileButton(context),
+      buildCheckUpdateButton(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -183,9 +188,80 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   buildRightPane(BuildContext context) {
+    // Pixel Desk: Connect / Sessions / Clients tabs. IndexedStack keeps
+    // ConnectionPage alive (typed ID, listeners) while another tab is shown.
+    Widget tabButton(int index, String label, IconData icon) {
+      final selected = _pixelTab == index;
+      return Expanded(
+        child: Padding(
+          padding: EdgeInsets.only(left: index == 0 ? 0 : 8),
+          child: SizedBox(
+            height: 36,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: selected ? Colors.white : MyTheme.accent,
+                backgroundColor: selected ? MyTheme.accent : null,
+                side: const BorderSide(color: MyTheme.accent),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              icon: Icon(icon, size: 16),
+              label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(translate(label),
+                      maxLines: 1, softWrap: false)),
+              onPressed: () => setState(() => _pixelTab = index),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: ConnectionPage(),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(
+              children: [
+                tabButton(0, 'Connect', Icons.link_rounded),
+                tabButton(1, 'Sessions', Icons.history_rounded),
+                tabButton(2, 'Clients', Icons.people_outline_rounded),
+              ],
+            ),
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: _pixelTab,
+              // Not const: Sessions/Clients reload their option data in
+              // didUpdateWidget when the tab (and this page) rebuilds.
+              children: [
+                ConnectionPage(),
+                PixelSessionsView(),
+                PixelClientsView(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Pixel Desk: small copy icon beside the ID / password line.
+  Widget _smallCopyButton(String Function() getText, String tooltip) {
+    return IconButton(
+      tooltip: translate(tooltip),
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      padding: EdgeInsets.zero,
+      icon: const Icon(Icons.content_copy_rounded,
+          size: 17, color: MyTheme.accent),
+      onPressed: () {
+        // Read at press time: the ID/password may change after build.
+        Clipboard.setData(ClipboardData(text: getText()));
+        showToast(translate('Copied'));
+      },
     );
   }
 
@@ -231,25 +307,33 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     ),
                   ),
                   Flexible(
-                    child: GestureDetector(
-                      onDoubleTap: () {
-                        Clipboard.setData(
-                            ClipboardData(text: model.serverId.text));
-                        showToast(translate("Copied"));
-                      },
-                      child: TextFormField(
-                        controller: model.serverId,
-                        readOnly: true,
-                        decoration: InputDecoration(
-                          border: InputBorder.none,
-                          contentPadding: EdgeInsets.only(top: 10, bottom: 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            onDoubleTap: () {
+                              Clipboard.setData(
+                                  ClipboardData(text: model.serverId.text));
+                              showToast(translate("Copied"));
+                            },
+                            child: TextFormField(
+                              controller: model.serverId,
+                              readOnly: true,
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                contentPadding:
+                                    EdgeInsets.only(top: 10, bottom: 10),
+                              ),
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.5,
+                              ),
+                            ).workaroundFreezeLinuxMint(),
+                          ),
                         ),
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.5,
-                        ),
-                      ).workaroundFreezeLinuxMint(),
+                        _smallCopyButton(() => model.serverId.text, 'Copy ID'),
+                      ],
                     ),
                   )
                 ],
@@ -350,6 +434,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           ).workaroundFreezeLinuxMint(),
                         ),
                       ),
+                      _smallCopyButton(
+                          () => model.serverPasswd.text, 'Copy Password')
+                          .marginOnly(right: 4, top: 4),
                       if (showOneTime)
                         AnimatedRotationWidget(
                           onPressed: () => bind.mainUpdateTemporaryPassword(),
@@ -434,6 +521,274 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
+  // Pixel Desk: update check against GitHub releases. Runs once silently
+  // at startup (only notifies when an update exists) and manually from
+  // this button. Downloading and launching the installer always require
+  // an explicit user click; nothing auto-installs.
+  buildCheckUpdateButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
+      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(alignment: Alignment.center),
+        icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('Check update'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
+        onPressed: () => _checkForUpdate(context),
+      )),
+    );
+  }
+
+  static bool _pixelUpdateChecked = false;
+
+  bool _isNewerVersion(String latest, String current) {
+    List<int> parse(String v) {
+      v = v.trim();
+      if (v.startsWith('v') || v.startsWith('V')) v = v.substring(1);
+      v = v.split('-').first.split('+').first;
+      return v
+          .split('.')
+          .map((part) =>
+              int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
+          .toList();
+    }
+
+    final a = parse(latest);
+    final b = parse(current);
+    final len = a.length > b.length ? a.length : b.length;
+    for (var i = 0; i < len; i++) {
+      final av = i < a.length ? a[i] : 0;
+      final bv = i < b.length ? b[i] : 0;
+      if (av != bv) return av > bv;
+    }
+    return false;
+  }
+
+  // Only ever download an installer from this project's own GitHub
+  // release assets, whatever the API response contains.
+  bool _isPixelDeskReleaseAssetUrl(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.host == 'github.com' &&
+        uri.path.startsWith('/Shanto427/Pixel-Desk/releases/download/');
+  }
+
+  Future<void> _checkForUpdate(BuildContext context,
+      {bool silent = false}) async {
+    String title = translate('Check update');
+    String message;
+    String? releaseUrl;
+    String? downloadUrl;
+    String downloadTag = '';
+    int downloadSize = 0;
+    bool updateAvailable = false;
+    final client = HttpClient();
+    try {
+      final current = (await bind.mainGetVersion()).trim();
+      final request = await client
+          .getUrl(Uri.parse(
+              'https://api.github.com/repos/Shanto427/Pixel-Desk/releases/latest'))
+          .timeout(const Duration(seconds: 15));
+      request.headers.set(HttpHeaders.userAgentHeader, 'Pixel Desk');
+      request.headers.set(HttpHeaders.acceptHeader,
+          'application/vnd.github+json');
+      final response =
+          await request.close().timeout(const Duration(seconds: 15));
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 404) {
+        message =
+            '${translate('No release has been published yet.')}\n\n'
+            '${translate('Current version')}: $current';
+      } else if (response.statusCode != 200) {
+        message =
+            '${translate('Could not check for updates.')} '
+            '(HTTP ${response.statusCode})';
+      } else {
+        final data = jsonDecode(body);
+        final tag = (data is Map ? '${data['tag_name'] ?? ''}' : '').trim();
+        final name = (data is Map ? '${data['name'] ?? ''}' : '').trim();
+        releaseUrl =
+            (data is Map ? '${data['html_url'] ?? ''}' : '').trim();
+        if (releaseUrl.isEmpty) releaseUrl = null;
+        if (tag.isNotEmpty && _isNewerVersion(tag, current)) {
+          updateAvailable = true;
+          downloadTag = tag;
+          title = translate('Update available');
+          message = '${translate('A new version is available')}: '
+              '${name.isNotEmpty ? name : tag}\n\n'
+              '${translate('Current version')}: $current\n'
+              '${translate('Latest version')}: $tag';
+          // Pick the Windows installer asset, if the release has one.
+          final assets = data is Map ? data['assets'] : null;
+          if (Platform.isWindows && assets is List) {
+            Map? chosen;
+            for (final asset in assets) {
+              if (asset is! Map) continue;
+              final assetName = '${asset['name'] ?? ''}';
+              final assetUrl = '${asset['browser_download_url'] ?? ''}';
+              final assetSize = asset['size'];
+              if (!assetName.toLowerCase().endsWith('.exe') ||
+                  !_isPixelDeskReleaseAssetUrl(assetUrl) ||
+                  assetSize is! int ||
+                  assetSize <= 0) {
+                continue;
+              }
+              chosen ??= asset;
+              if (assetName.contains('x86_64')) {
+                chosen = asset;
+                break;
+              }
+            }
+            if (chosen != null) {
+              downloadUrl = '${chosen['browser_download_url']}';
+              downloadSize = chosen['size'] as int;
+            }
+          }
+        } else if (tag.isNotEmpty) {
+          message = '${translate('You are using the latest version.')}\n\n'
+              '${translate('Current version')}: $current';
+        } else {
+          message = translate('Could not check for updates.');
+        }
+      }
+    } catch (e) {
+      message = '${translate('Could not check for updates.')}\n\n$e';
+    } finally {
+      client.close(force: true);
+    }
+    // Startup check: stay silent unless there is an update to offer.
+    if (silent && !updateAvailable) return;
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(width: 360, child: Text(message)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(translate('Close'))),
+          if (releaseUrl != null)
+            TextButton(
+              onPressed: () async {
+                await launchUrl(Uri.parse(releaseUrl!));
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: Text(translate('Open release page')),
+            ),
+          if (downloadUrl != null)
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                if (context.mounted) {
+                  _downloadAndLaunchUpdate(
+                      context, downloadUrl!, downloadTag, downloadSize);
+                }
+              },
+              child: Text(translate('Download & install')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // Downloads the release installer to the temp folder with a progress
+  // dialog, verifies its size, then launches it. Only reached from the
+  // user's "Download & install" click; the installer itself still shows
+  // its normal UI, so nothing installs silently in this build.
+  Future<void> _downloadAndLaunchUpdate(BuildContext context, String url,
+      String tag, int expectedSize) async {
+    if (!_isPixelDeskReleaseAssetUrl(url) || expectedSize <= 0) return;
+    double? progress;
+    String? error;
+    bool started = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          if (!started) {
+            started = true;
+            Future.microtask(() async {
+              final client = HttpClient();
+              try {
+                final safeTag = tag.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+                final file = File(
+                    '${Directory.systemTemp.path}${Platform.pathSeparator}Pixel-Desk-update-$safeTag.exe');
+                final request = await client
+                    .getUrl(Uri.parse(url))
+                    .timeout(const Duration(seconds: 30));
+                request.headers.set(HttpHeaders.userAgentHeader, 'Pixel Desk');
+                final response =
+                    await request.close().timeout(const Duration(seconds: 30));
+                if (response.statusCode != 200) {
+                  throw Exception('HTTP ${response.statusCode}');
+                }
+                final total = response.contentLength > 0
+                    ? response.contentLength
+                    : expectedSize;
+                var received = 0;
+                var shownPercent = -1;
+                final sink = file.openWrite();
+                try {
+                  await for (final chunk in response) {
+                    sink.add(chunk);
+                    received += chunk.length;
+                    if (total > 0) {
+                      final percent = received * 100 ~/ total;
+                      if (percent != shownPercent && ctx.mounted) {
+                        shownPercent = percent;
+                        setDlgState(() => progress = received / total);
+                      }
+                    }
+                  }
+                } finally {
+                  await sink.close();
+                }
+                if (received <= 0 || received != expectedSize) {
+                  await file.delete().catchError((_) => file);
+                  throw Exception(
+                      '${translate('Download failed')} ($received/$expectedSize)');
+                }
+                await Process.start(file.path, [],
+                    mode: ProcessStartMode.detached);
+                if (ctx.mounted) Navigator.pop(ctx);
+                showToast(translate('Installer started'));
+              } catch (e) {
+                if (ctx.mounted) {
+                  setDlgState(() => error =
+                      '${translate('Could not download the update.')}\n\n$e');
+                }
+              } finally {
+                client.close(force: true);
+              }
+            });
+          }
+          return AlertDialog(
+            title: Text(translate('Downloading update')),
+            content: SizedBox(
+              width: 360,
+              child: error != null
+                  ? Text(error!)
+                  : Column(mainAxisSize: MainAxisSize.min, children: [
+                      LinearProgressIndicator(value: progress),
+                      const SizedBox(height: 12),
+                      Text(progress == null
+                          ? translate('Connecting...')
+                          : '${(progress! * 100).toStringAsFixed(0)}%'),
+                    ]),
+            ),
+            actions: [
+              if (error != null)
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(translate('Close'))),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   void _showProfileDialog(BuildContext context) {
     final nameCtrl = TextEditingController(
         text: bind.mainGetLocalOption(key: 'pixel-profile-name'));
@@ -444,6 +799,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     String logoData = bind.mainGetLocalOption(key: 'pixel-profile-logo');
     final privacyTextCtrl = TextEditingController(
         text: bind.mainGetLocalOption(key: 'pixel-privacy-text'));
+    // Empty = default Pixel Web logo on the blurred privacy screen.
+    String privacyLogoData =
+        bind.mainGetLocalOption(key: 'pixel-privacy-logo');
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -451,7 +809,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           title: Text(translate('My Profile')),
           content: SizedBox(
             width: 360,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (logoData.startsWith('data:image/'))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -490,13 +849,60 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   decoration: InputDecoration(
                       labelText: translate('Privacy status text'),
                       hintText: 'Work in progress')),
+              const SizedBox(height: 16),
+              const Divider(height: 1),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(translate('Privacy logo'),
+                    style: Theme.of(ctx).textTheme.titleSmall),
+              ),
+              const SizedBox(height: 8),
+              if (privacyLogoData.startsWith('data:image/'))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Image.memory(
+                      convert.base64Decode(privacyLogoData.split(',').last),
+                      height: 64,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.image_outlined),
+                    label: Text(translate('Choose Privacy Logo')),
+                    onPressed: () async {
+                      final result = await FilePicker.platform
+                          .pickFiles(type: FileType.image, withData: true);
+                      final bytes = result?.files.single.bytes;
+                      if (bytes != null) {
+                        setDlgState(() => privacyLogoData =
+                            'data:image/png;base64,${convert.base64Encode(bytes)}');
+                      }
+                    },
+                  ),
+                  if (privacyLogoData.isNotEmpty)
+                    TextButton(
+                      onPressed: () =>
+                          setDlgState(() => privacyLogoData = ''),
+                      child: Text(translate('Use default')),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                translate(
+                    'Shown on the blurred privacy screen. Leave empty to use the Pixel Web logo.'),
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
               const SizedBox(height: 8),
               Text(
                 translate(
                     'This name, company and logo will be shown on the client side when connected.'),
                 style: Theme.of(ctx).textTheme.bodySmall,
               ),
-            ]),
+            ])),
           ),
           actions: [
             TextButton(
@@ -516,6 +922,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 await bind.mainSetLocalOption(
                     key: 'pixel-privacy-text',
                     value: privacyTextCtrl.text.trim());
+                await bind.mainSetLocalOption(
+                    key: 'pixel-privacy-logo', value: privacyLogoData);
                 if (ctx.mounted) Navigator.pop(ctx);
                 showToast(translate('Saved'));
               },
@@ -1019,6 +1427,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     if (bind.isIncomingOnly()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _updateWindowSize();
+      });
+    }
+    // Pixel Desk: once per process, silently check for an update at
+    // startup; a dialog appears only if a newer release exists.
+    if (!_pixelUpdateChecked) {
+      _pixelUpdateChecked = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkForUpdate(context, silent: true);
       });
     }
     WidgetsBinding.instance.addObserver(this);

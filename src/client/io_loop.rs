@@ -230,6 +230,9 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Err(error) => {
                         self.handler.on_error(&error.to_string());
+                        if !self.handler.is_restarting_remote_device() {
+                            self.handler.lc.write().unwrap().pixel_session_end();
+                        }
                         self.handle_disconnected(round);
                         return;
                     }
@@ -251,6 +254,9 @@ impl<T: InvokeUiSession> Remote<T> {
                     self.send_close_reason(&mut peer, "").await;
                     if kcp.is_some() {
                         tokio::time::sleep(KCP_CLOSE_REASON_FLUSH_DELAY).await;
+                    }
+                    if !self.handler.is_restarting_remote_device() {
+                        self.handler.lc.write().unwrap().pixel_session_end();
                     }
                     self.handle_disconnected(round);
                     return;
@@ -454,6 +460,13 @@ impl<T: InvokeUiSession> Remote<T> {
             Err(err) => {
                 self.handler.on_establish_connection_error(err.to_string());
             }
+        }
+        // Pixel Desk: fill in the session log duration on every io-loop
+        // exit (clean UI close, peer close, timeout), not just on
+        // connection errors. A remote restart keeps the entry open; the
+        // reconnect round continues the same session.
+        if !self.handler.is_restarting_remote_device() {
+            self.handler.lc.write().unwrap().pixel_session_end();
         }
         self.handle_disconnected(round);
         #[cfg(target_os = "android")]
@@ -2804,6 +2817,9 @@ impl<T: InvokeUiSession> Remote<T> {
                 .insert("privacy-mode-impl-key".to_string(), impl_key);
         }
         self.handler.save_config(config);
+        if on {
+            self.handler.lc.write().unwrap().pixel_mark_blur_used();
+        }
 
         self.handler.update_privacy_mode();
     }

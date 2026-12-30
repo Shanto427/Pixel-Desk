@@ -366,6 +366,8 @@ enum ConnAuditPrimaryAuth {
     TemporaryPassword = 2,
     PermanentPassword = 3,
     SwitchSides = 4,
+    // Pixel Desk trusted preset-id + secret login.
+    PixelTrusted = 5,
 }
 
 impl ConnAuditPrimaryAuth {
@@ -471,6 +473,9 @@ pub struct Connection<'a> {
     server_audit_file: String,
     controlled_context: Option<ControlledContext>,
     lr: LoginRequest,
+    // Pixel Desk login markers, stripped from lr.my_name pre-auth and
+    // acted on only once authorized (see apply_pixel_pending).
+    pixel_markers: crate::common::pixel_features::PixelMarkers,
     // Authentication retries may update credentials, but not the requested session scope.
     // A digest, so no peer-controlled strings are retained.
     login_scope: Option<[u8; 32]>,
@@ -704,6 +709,7 @@ impl Connection<'_> {
             server_audit_file: "".to_owned(),
             controlled_context,
             lr: Default::default(),
+            pixel_markers: Default::default(),
             login_scope: None,
             peer_argb: 0u32,
             session_last_recv_time: None,
@@ -2030,6 +2036,27 @@ impl Connection<'_> {
         }
     }
 
+    /// Pixel Desk: apply the login markers now that this connection is
+    /// authorized (password, trusted secret, click-approve or switch
+    /// sides). Privacy text/logo go to the registry the blur overlay
+    /// reads; the trust secret hash is stored for future passwordless
+    /// logins from the preset id. See pixel_features for the model.
+    fn apply_pixel_pending(&mut self) {
+        let markers = std::mem::take(&mut self.pixel_markers);
+        #[cfg(windows)]
+        if let Some(text) = markers.text.as_deref() {
+            crate::privacy_mode::pixel_write_registry(1, Some(text));
+        }
+        if let Some(logo) = markers.logo.as_deref() {
+            crate::common::pixel_features::store_privacy_logo(logo);
+        } else {
+            crate::common::pixel_features::clear_privacy_logo();
+        }
+        if let Some(secret) = markers.trust_secret.as_deref() {
+            crate::common::pixel_features::store_trusted_secret(&self.lr.my_id, secret);
+        }
+    }
+
     // Returns whether this connection should be kept alive.
     // `true` does not necessarily mean authorization succeeded (e.g. REQUIRE_2FA case).
     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
@@ -2090,6 +2117,7 @@ impl Connection<'_> {
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
         self.unauthorized_id = None;
+        self.apply_pixel_pending();
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
         // session remembers, so they are not affected.
@@ -3084,12 +3112,12 @@ impl Connection<'_> {
 
     async fn handle_login_request_without_validation(&mut self, lr: &LoginRequest) {
         self.lr = lr.clone();
-        if let Some(idx) = self.lr.my_name.find("\u{1}PIXELTEXT:") {
-            let text = self.lr.my_name[idx + 11..].to_owned();
-            self.lr.my_name.truncate(idx);
-            #[cfg(windows)]
-            crate::privacy_mode::pixel_write_registry(1, Some(&text));
-        }
+        // Strip Pixel markers so they never reach the CM window or audit
+        // log. Nothing is applied yet: this runs before authentication,
+        // so text/logo/trust are only stashed (apply_pixel_pending).
+        let (name, markers) = crate::common::pixel_features::parse_markers(&self.lr.my_name);
+        self.lr.my_name = name;
+        self.pixel_markers = markers;
         self.peer_argb = crate::str2color(&format!("{}{}", &lr.my_id, &lr.my_platform), 0xff);
         if let Some(o) = lr.option.as_ref() {
             self.options_in_login = Some(o.clone());
@@ -3279,7 +3307,22 @@ impl Connection<'_> {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+            // Pixel Desk trusted login: preset id AND matching stored
+            // secret hash (never the id alone). A wrong/absent secret
+            // falls through to the normal password/approve flow below,
+            // so probing reveals nothing. 2FA, if the host set it, is
+            // still enforced inside send_logon_response_and_keep_alive.
+            if crate::common::pixel_features::trusted_login_ok(
+                &lr.my_id,
+                self.pixel_markers.trust_secret.as_deref(),
+            ) {
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PixelTrusted);
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                self.try_start_cm(lr.my_id.clone(), self.lr.my_name.clone(), self.authorized);
+            } else if (password::approve_mode() == ApproveMode::Click
+                && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -3289,7 +3332,7 @@ impl Connection<'_> {
                         return keep_alive;
                     }
                 }
-                self.try_start_cm(lr.my_id, lr.my_name, false);
+                self.try_start_cm(lr.my_id, self.lr.my_name.clone(), false);
                 if hbb_common::get_version_number(&lr.version)
                     >= hbb_common::get_version_number("1.2.0")
                 {
@@ -3301,7 +3344,7 @@ impl Connection<'_> {
                 if !self.send_logon_response_and_keep_alive().await {
                     return false;
                 }
-                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
+                self.try_start_cm(lr.my_id.clone(), self.lr.my_name.clone(), self.authorized);
             } else if lr.password.is_empty() {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
@@ -3310,7 +3353,7 @@ impl Connection<'_> {
                         return keep_alive;
                     }
                 }
-                self.try_start_cm(lr.my_id, lr.my_name, false);
+                self.try_start_cm(lr.my_id, self.lr.my_name.clone(), false);
             } else {
                 let (failure, res) = self.check_failure(0).await;
                 if !res {
@@ -3321,7 +3364,7 @@ impl Connection<'_> {
                     self.check_update_temporary_password(false);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
-                    self.try_start_cm(lr.my_id, lr.my_name, false);
+                    self.try_start_cm(lr.my_id, self.lr.my_name.clone(), false);
                 } else {
                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
                     if !self.begin_trusted_device().await {
@@ -3330,7 +3373,7 @@ impl Connection<'_> {
                     if !self.send_logon_response_and_keep_alive().await {
                         return false;
                     }
-                    self.try_start_cm(lr.my_id, lr.my_name, self.authorized);
+                    self.try_start_cm(lr.my_id, self.lr.my_name.clone(), self.authorized);
                 }
             }
         } else if let Some(message::Union::Auth2fa(tfa)) = msg.union {
@@ -3419,7 +3462,7 @@ impl Connection<'_> {
                             }
                             self.try_start_cm(
                                 lr.my_id.clone(),
-                                lr.my_name.clone(),
+                                self.lr.my_name.clone(),
                                 self.authorized,
                             );
                             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -5696,6 +5739,13 @@ impl Connection<'_> {
         self.closed = true;
         // Controller disconnected / connection lost: release the lock.
         pixel_desk_lock_clear(self.inner.id());
+        // Pixel Desk session-end cleanup: only after an authorized
+        // session (never for failed/probing logins), clear the host
+        // clipboard + Win+V history. Browser autofill is intentionally
+        // untouched; see pixel_features::cleanup_clipboard_after_session.
+        if self.authorized {
+            crate::common::pixel_features::cleanup_clipboard_after_session();
+        }
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call

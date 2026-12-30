@@ -1,3 +1,16 @@
+diff --git a/.github/workflows/flutter-build.yml b/.github/workflows/flutter-build.yml
+index 80e4466ee..e5c73f45c 100644
+--- a/.github/workflows/flutter-build.yml
++++ b/.github/workflows/flutter-build.yml
+@@ -65,7 +65,7 @@ env:
+   # 2. Update the `VCPKG_COMMIT_ID` in `ci.yml`.
+   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+   ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836" # 2025.01.13, got "/opt/artifacts/vcpkg/vcpkg: No such file or directory" with latest version
+-  VERSION: "1.5.5"
++  VERSION: "1.6.0"
+   NDK_VERSION: "r28c"
+   #signing keys env variable checks
+   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
 diff --git a/.gitignore b/.gitignore
 index 93489adbe..2cd4bdebc 100644
 --- a/.gitignore
@@ -10,10 +23,40 @@ index 93489adbe..2cd4bdebc 100644
  *svg
  *jpg
  sciter.dll
+diff --git a/Cargo.lock b/Cargo.lock
+index b9711f113..923a64b6e 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -7059,7 +7059,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustdesk"
+-version = "1.5.5"
++version = "1.6.0"
+ dependencies = [
+  "android-wakelock",
+  "android_logger",
+@@ -7179,7 +7179,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustdesk-portable-packer"
+-version = "1.5.5"
++version = "1.6.0"
+ dependencies = [
+  "brotli",
+  "dirs 5.0.1",
 diff --git a/Cargo.toml b/Cargo.toml
-index a1a3db3ab..ce3195a14 100644
+index a1a3db3ab..f853ed323 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "rustdesk"
+-version = "1.5.5"
++version = "1.6.0"
+ authors = ["rustdesk <info@rustdesk.com>"]
+ edition = "2021"
+ build= "build.rs"
 @@ -113,6 +113,7 @@ qrcode-generator = "4.1"
  [target.'cfg(target_os = "windows")'.dependencies]
  winapi = { version = "0.3", features = [
@@ -38,6 +81,32 @@ index a1a3db3ab..ce3195a14 100644
  
  [target.'cfg(target_os="windows")'.build-dependencies]
  winres = "0.1"
+diff --git a/appimage/AppImageBuilder-aarch64.yml b/appimage/AppImageBuilder-aarch64.yml
+index f2c0edc24..e28123713 100644
+--- a/appimage/AppImageBuilder-aarch64.yml
++++ b/appimage/AppImageBuilder-aarch64.yml
+@@ -18,7 +18,7 @@ AppDir:
+     id: rustdesk
+     name: rustdesk
+     icon: rustdesk
+-    version: 1.5.5
++    version: 1.6.0
+     exec: usr/share/rustdesk/rustdesk
+     exec_args: $@
+   apt:
+diff --git a/appimage/AppImageBuilder-x86_64.yml b/appimage/AppImageBuilder-x86_64.yml
+index ab391d044..b3e957b50 100644
+--- a/appimage/AppImageBuilder-x86_64.yml
++++ b/appimage/AppImageBuilder-x86_64.yml
+@@ -18,7 +18,7 @@ AppDir:
+     id: rustdesk
+     name: rustdesk
+     icon: rustdesk
+-    version: 1.5.5
++    version: 1.6.0
+     exec: usr/share/rustdesk/rustdesk
+     exec_args: $@
+   apt:
 diff --git a/flutter/assets/icon.png b/flutter/assets/icon.png
 new file mode 100644
 index 0000000000000000000000000000000000000000..e0cc4f348d82684bdf44204219567aa9ab2ead5f
@@ -5267,8 +5336,20 @@ index b7a47a7a2..c26deb82e 100644
  }
  
  Color str2color2(String str, {List<int> existing = const []}) {
+diff --git a/flutter/lib/common/widgets/peer_card.dart b/flutter/lib/common/widgets/peer_card.dart
+index c1e98839f..95ee2432a 100644
+--- a/flutter/lib/common/widgets/peer_card.dart
++++ b/flutter/lib/common/widgets/peer_card.dart
+@@ -597,6 +597,7 @@ abstract class BasePeerCard extends StatelessWidget {
+       menuItems.add(_rdpAction(context, peer.id));
+     }
+     menuItems.add(MenuEntryDivider<String>());
++    menuItems.add(_wolAction(peer.id)); // Pixel Desk: Wake-on-LAN on all peer tiles
+     menuItems.add(_requestApprovalAction(context));
+     // menuItems.add(await _openNewConnInOptAction(peer.id));
+     if (!isWeb) {
 diff --git a/flutter/lib/common/widgets/toolbar.dart b/flutter/lib/common/widgets/toolbar.dart
-index 06f2b8a70..db32d0892 100644
+index 06f2b8a70..9a41e23d1 100644
 --- a/flutter/lib/common/widgets/toolbar.dart
 +++ b/flutter/lib/common/widgets/toolbar.dart
 @@ -75,6 +75,7 @@ Widget waylandKeyboardScopeChip(BuildContext context, String text) {
@@ -5279,6 +5360,312 @@ index 06f2b8a70..db32d0892 100644
        privacyModeImpl == kPrivacyModeImplExcludeFromCapture;
  }
  
+@@ -445,6 +446,174 @@ void showWaylandKeyboardInputWarningDialog(
+   unawaited(dialogFuture.whenComplete(() => dialogClosed = true));
+ }
+ 
++/// Pixel Desk PC health: only information the peer/session already
++/// reports (PeerInfo, connection state, quality monitor). RAM, disk and
++/// Windows version are not sent by the peer, so they are not shown here;
++/// disk space is available via Toolbox > Disk space.
++void _showPcHealthDialog(String id, FFI ffi) {
++  final pi = ffi.ffiModel.pi;
++  final quality = ffi.qualityMonitorModel.data;
++  final display = pi.tryGetDisplay();
++  final privacyImpl =
++      Get.isRegistered<RxString>(tag: PrivacyModeState.tag(id))
++          ? PrivacyModeState.find(id).value
++          : '';
++  String orDash(String? value) =>
++      (value == null || value.isEmpty) ? '-' : value;
++  final rows = <List<String>>[
++    ['Device', orDash(pi.hostname)],
++    ['User', orDash(pi.username)],
++    ['Platform', orDash(pi.platform)],
++    ['Pixel Desk version', orDash(pi.version)],
++    [
++      'Connection',
++      ffi.ffiModel.direct == null
++          ? '-'
++          : (ffi.ffiModel.direct! ? 'Direct' : 'Relay')
++    ],
++    ['Stream', orDash(ffi.ffiModel.cachedPeerData.streamType)],
++    ['Displays', '${pi.displays.length}'],
++    if (display != null)
++      ['Current display', '${display.width} x ${display.height}'],
++    ['FPS', orDash(quality.fps)],
++    ['Speed', orDash(quality.speed)],
++    ['Delay', quality.delay == null ? '-' : '${quality.delay} ms'],
++    ['Codec', orDash(quality.codecFormat)],
++    [
++      'Privacy / Blur',
++      privacyImpl.isEmpty ? 'Off' : translate('${privacyImpl}_tip')
++    ],
++    if (pi.platform == kPeerPlatformWindows)
++      ['Installed', pi.isInstalled ? 'Yes' : 'No (portable)'],
++  ];
++  ffi.dialogManager.show((setState, close, context) {
++    return CustomAlertDialog(
++      title: Text(translate('PC health')),
++      content: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: rows
++            .map((row) => Padding(
++                  padding: const EdgeInsets.symmetric(vertical: 3),
++                  child: Row(
++                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
++                    children: [
++                      Text(translate(row[0]),
++                          style: const TextStyle(fontWeight: FontWeight.w600)),
++                      const SizedBox(width: 24),
++                      Flexible(
++                          child: Text(row[1], textAlign: TextAlign.right)),
++                    ],
++                  ),
++                ))
++            .toList(),
++      ),
++      actions: [
++        dialogButton('Close', onPressed: close, isOutline: true),
++      ],
++      onCancel: close,
++    );
++  });
++}
++
++/// Pixel Desk toolbox: fixed, safe maintenance commands for a Windows
++/// peer. There is no channel to run a command inside the remote-desktop
++/// session, and the terminal is a separate session/window, so the chosen
++/// command is copied to the controller clipboard and the terminal is
++/// opened; the user pastes it there and presses Enter. Nothing is typed
++/// into the client's desktop, where focus could be in the wrong app.
++void _showToolboxDialog(FFI ffi, VoidCallback openTerminal) {
++  // [title, description, fixed PowerShell command] — peer terminal
++  // default shell on Windows is PowerShell (terminal_helper.rs).
++  final tools = <List<String>>[
++    [
++      'Temp clean',
++      'Delete temporary files of the signed-in user.',
++      "Remove-Item \"\$env:TEMP\\*\" -Recurse -Force -ErrorAction SilentlyContinue; Write-Host 'Temp clean done'",
++    ],
++    [
++      'DNS flush',
++      'Clear the DNS resolver cache.',
++      'ipconfig /flushdns',
++    ],
++    [
++      'Network fix',
++      'Flush DNS and reset Winsock. Needs a PC restart to finish; the connection may drop after restart.',
++      "ipconfig /flushdns; netsh winsock reset; Write-Host 'Restart the PC to finish network fix'",
++    ],
++    [
++      'Disk space',
++      'Show used/free space of every drive (read-only).',
++      "Get-PSDrive -PSProvider FileSystem | Select-Object Name,@{n='UsedGB';e={[math]::Round(\$_.Used/1GB,1)}},@{n='FreeGB';e={[math]::Round(\$_.Free/1GB,1)}}",
++    ],
++    [
++      'Windows Update check',
++      'List pending Windows updates (read-only, can take a few minutes).',
++      "(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0').Updates | Select-Object Title",
++    ],
++  ];
++  ffi.dialogManager.show((setState, close, context) {
++    return CustomAlertDialog(
++      title: Text(translate('Toolbox')),
++      content: Column(
++        mainAxisSize: MainAxisSize.min,
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Text(translate(
++              'Pick a tool. Its fixed command is copied and the terminal opens — paste it there and press Enter.')),
++          const SizedBox(height: 8),
++          ...tools.map((tool) => ListTile(
++                dense: true,
++                contentPadding: EdgeInsets.zero,
++                title: Text(translate(tool[0])),
++                subtitle: Text(translate(tool[1])),
++                onTap: () {
++                  close();
++                  _confirmToolboxCommand(ffi, tool, openTerminal);
++                },
++              )),
++        ],
++      ),
++      actions: [
++        dialogButton('Cancel', onPressed: close, isOutline: true),
++      ],
++      onCancel: close,
++    );
++  });
++}
++
++void _confirmToolboxCommand(
++    FFI ffi, List<String> tool, VoidCallback openTerminal) {
++  ffi.dialogManager.show((setState, close, context) {
++    return CustomAlertDialog(
++      title: Text(translate(tool[0])),
++      content: Column(
++        mainAxisSize: MainAxisSize.min,
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Text(translate(tool[1])),
++          const SizedBox(height: 8),
++          SelectableText(tool[2],
++              style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
++          const SizedBox(height: 8),
++          Text(translate(
++              'This replaces your clipboard with the command and opens the terminal. Paste (Ctrl+V) in the terminal and press Enter to run it on the client PC.')),
++        ],
++      ),
++      actions: [
++        dialogButton('Cancel', onPressed: close, isOutline: true),
++        dialogButton('Open terminal and copy command', onPressed: () async {
++          close();
++          await Clipboard.setData(ClipboardData(text: tool[2]));
++          openTerminal();
++          showToast(translate(
++              'Command copied - paste it in the terminal and press Enter'));
++        }),
++      ],
++      onCancel: close,
++    );
++  }, clickMaskDismiss: false, backDismiss: false);
++}
++
+ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
+   final ffiModel = ffi.ffiModel;
+   final pi = ffiModel.pi;
+@@ -515,12 +684,8 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
+             ? null
+             : () async {
+                 Future<void> sendClipboardKeystrokes() async {
+-                  ClipboardData? data =
+-                      await Clipboard.getData(Clipboard.kTextPlain);
+-                  if (data != null && data.text != null) {
+-                    bind.sessionInputString(
+-                        sessionId: sessionId, value: data.text ?? "");
+-                  }
++                  // Pixel Desk secure paste, with the blur-off warning.
++                  await ffi.inputModel.securePasteFromClipboard(ffi);
+                 }
+ 
+                 final allowWaylandKeyboard = mainGetPeerBoolOptionSync(
+@@ -780,27 +945,101 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
+                 // this guard the second shortcut press during the 30s
+                 // cooldown still fires sessionTakeScreenshot.
+                 if (ffi.ffiModel.timerScreenshot != null) return;
+-                if (pi.currentDisplay == kAllDisplayValue) {
+-                  msgBox(
+-                      sessionId,
+-                      'custom-nook-nocancel-hasclose-info',
+-                      'Take screenshot',
+-                      'screenshot-merged-screen-not-supported-tip',
+-                      '',
+-                      ffi.dialogManager);
++                void takeScreenshot() {
++                  if (pi.currentDisplay == kAllDisplayValue) {
++                    msgBox(
++                        sessionId,
++                        'custom-nook-nocancel-hasclose-info',
++                        'Take screenshot',
++                        'screenshot-merged-screen-not-supported-tip',
++                        '',
++                        ffi.dialogManager);
++                  } else {
++                    bind.sessionTakeScreenshot(
++                        sessionId: sessionId, display: pi.currentDisplay);
++                    ffi.ffiModel.timerScreenshot =
++                        Timer(Duration(seconds: 30), () {
++                      ffi.ffiModel.timerScreenshot = null;
++                    });
++                  }
++                }
++
++                // Pixel Desk: warn when privacy/blur is active — the shot
++                // may show the blurred screen, or capture content the
++                // client cannot see.
++                final privacyImpl =
++                    Get.isRegistered<RxString>(tag: PrivacyModeState.tag(id))
++                        ? PrivacyModeState.find(id).value
++                        : '';
++                if (privacyImpl.isEmpty) {
++                  takeScreenshot();
+                 } else {
+-                  bind.sessionTakeScreenshot(
+-                      sessionId: sessionId, display: pi.currentDisplay);
+-                  ffi.ffiModel.timerScreenshot =
+-                      Timer(Duration(seconds: 30), () {
+-                    ffi.ffiModel.timerScreenshot = null;
+-                  });
++                  ffi.dialogManager.show((setState, close, context) {
++                    return CustomAlertDialog(
++                      title: Text(translate('Take screenshot')),
++                      content: Text(translate(
++                          'Privacy/Blur is active. The screenshot may show the blurred screen, or capture content the client cannot see. Continue?')),
++                      actions: [
++                        dialogButton('Cancel',
++                            onPressed: close, isOutline: true),
++                        dialogButton('Take screenshot', onPressed: () {
++                          close();
++                          takeScreenshot();
++                        }),
++                      ],
++                      onCancel: close,
++                    );
++                  }, clickMaskDismiss: false, backDismiss: false);
+                 }
+               },
+         actionId: kShortcutActionScreenshot,
+       ));
+     }
+   }
++  // Pixel Desk: annotation = stock whiteboard ("Show my cursor"), also
++  // available in the desktop keyboard menu; exposed here too.
++  if (isDefaultConn &&
++      [kPeerPlatformWindows, kPeerPlatformMacOS, kPeerPlatformLinux]
++          .contains(pi.platform)) {
++    v.add(TTextMenu(
++      child: Text(translate('Annotation (show my cursor)')),
++      trailingIcon: ffiModel.showMyCursor
++          ? Icon(Icons.check, color: MyTheme.accent)
++          : null,
++      onPressed: () async {
++        await bind.sessionToggleOption(
++            sessionId: sessionId, value: kOptionToggleShowMyCursor);
++        final showMyCursor = await bind.sessionGetToggleOption(
++                sessionId: sessionId, arg: kOptionToggleShowMyCursor) ??
++            !ffiModel.showMyCursor;
++        ffiModel.setShowMyCursor(showMyCursor);
++        // Same rule as the keyboard menu: showing my cursor forces
++        // view-only so the remote cannot be controlled while annotating.
++        if (showMyCursor && !ffiModel.viewOnly) {
++          await bind.sessionToggleOption(
++              sessionId: sessionId, value: kOptionToggleViewOnly);
++          final viewOnly = await bind.sessionGetToggleOption(
++              sessionId: sessionId, arg: kOptionToggleViewOnly);
++          ffiModel.setViewOnly(id, viewOnly ?? true);
++        }
++      },
++    ));
++  }
++  // Pixel Desk: PC health panel (only data the peer already reports).
++  if (isDefaultConn) {
++    v.add(TTextMenu(
++      child: Text(translate('PC health')),
++      onPressed: () => _showPcHealthDialog(id, ffi),
++    ));
++  }
++  // Pixel Desk: toolbox of fixed maintenance commands (Windows peer).
++  if (isDefaultConn && isDesktop && pi.platform == kPeerPlatformWindows) {
++    v.add(TTextMenu(
++      child: Text(translate('Toolbox')),
++      onPressed: () =>
++          _showToolboxDialog(ffi, () => connectWithToken(isTerminal: true)),
++    ));
++  }
+   // fingerprint
+   if (!(isDesktop || isWebDesktop)) {
+     v.add(TTextMenu(
 diff --git a/flutter/lib/consts.dart b/flutter/lib/consts.dart
 index 4a4cc4448..c76053098 100644
 --- a/flutter/lib/consts.dart
@@ -5305,7 +5692,7 @@ index d5facfa15..a5765ed41 100644
                  ),
                  const SizedBox(width: 8),
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..36ca87c40 100644
+index e7029baa5..39575edc3 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
 @@ -5,6 +5,8 @@ import 'dart:convert';
@@ -5317,7 +5704,15 @@ index e7029baa5..36ca87c40 100644
  import 'package:flutter_hbb/common.dart';
  import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
  import 'package:flutter_hbb/common/widgets/custom_password.dart';
-@@ -33,7 +35,7 @@ class DesktopHomePage extends StatefulWidget {
+@@ -12,6 +14,7 @@ import 'package:flutter_hbb/consts.dart';
+ import 'package:flutter_hbb/desktop/pages/connection_page.dart';
+ import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+ import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
++import 'package:flutter_hbb/desktop/pages/pixel_sessions_page.dart';
+ import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
+ import 'package:flutter_hbb/mcp/mcp_manager.dart';
+ import 'package:flutter_hbb/models/platform_model.dart';
+@@ -33,7 +36,7 @@ class DesktopHomePage extends StatefulWidget {
    State<DesktopHomePage> createState() => _DesktopHomePageState();
  }
  
@@ -5326,7 +5721,17 @@ index e7029baa5..36ca87c40 100644
  
  class _DesktopHomePageState extends State<DesktopHomePage>
      with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
-@@ -81,18 +83,19 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -56,6 +59,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+ 
+   final GlobalKey _childKey = GlobalKey();
+ 
++  // Pixel Desk right-pane tab: 0 = Connect, 1 = Sessions, 2 = Clients.
++  int _pixelTab = 0;
++
+   @override
+   Widget build(BuildContext context) {
+     super.build(context);
+@@ -81,18 +87,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      final isOutgoingOnly = bind.isOutgoingOnly();
      final children = <Widget>[
        if (!isOutgoingOnly) buildPresetPasswordWarning(),
@@ -5350,10 +5755,11 @@ index e7029baa5..36ca87c40 100644
        if (!isOutgoingOnly) buildPasswordBoard(context),
 +      if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
 +      buildProfileButton(context),
++      buildCheckUpdateButton(context),
        FutureBuilder<Widget>(
          future: Future.value(
              Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
-@@ -130,7 +133,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -130,7 +138,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      return ChangeNotifierProvider.value(
        value: gFFI.serverModel,
        child: Container(
@@ -5362,7 +5768,89 @@ index e7029baa5..36ca87c40 100644
          color: Theme.of(context).colorScheme.background,
          child: Stack(
            children: [
-@@ -196,8 +199,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -180,9 +188,80 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+   }
+ 
+   buildRightPane(BuildContext context) {
++    // Pixel Desk: Connect / Sessions / Clients tabs. IndexedStack keeps
++    // ConnectionPage alive (typed ID, listeners) while another tab is shown.
++    Widget tabButton(int index, String label, IconData icon) {
++      final selected = _pixelTab == index;
++      return Expanded(
++        child: Padding(
++          padding: EdgeInsets.only(left: index == 0 ? 0 : 8),
++          child: SizedBox(
++            height: 36,
++            child: OutlinedButton.icon(
++              style: OutlinedButton.styleFrom(
++                foregroundColor: selected ? Colors.white : MyTheme.accent,
++                backgroundColor: selected ? MyTheme.accent : null,
++                side: const BorderSide(color: MyTheme.accent),
++                shape: RoundedRectangleBorder(
++                    borderRadius: BorderRadius.circular(8)),
++                padding: const EdgeInsets.symmetric(horizontal: 8),
++              ),
++              icon: Icon(icon, size: 16),
++              label: FittedBox(
++                  fit: BoxFit.scaleDown,
++                  child: Text(translate(label),
++                      maxLines: 1, softWrap: false)),
++              onPressed: () => setState(() => _pixelTab = index),
++            ),
++          ),
++        ),
++      );
++    }
++
+     return Container(
+       color: Theme.of(context).scaffoldBackgroundColor,
+-      child: ConnectionPage(),
++      child: Column(
++        children: [
++          Padding(
++            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
++            child: Row(
++              children: [
++                tabButton(0, 'Connect', Icons.link_rounded),
++                tabButton(1, 'Sessions', Icons.history_rounded),
++                tabButton(2, 'Clients', Icons.people_outline_rounded),
++              ],
++            ),
++          ),
++          Expanded(
++            child: IndexedStack(
++              index: _pixelTab,
++              // Not const: Sessions/Clients reload their option data in
++              // didUpdateWidget when the tab (and this page) rebuilds.
++              children: [
++                ConnectionPage(),
++                PixelSessionsView(),
++                PixelClientsView(),
++              ],
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  // Pixel Desk: small copy icon beside the ID / password line.
++  Widget _smallCopyButton(String Function() getText, String tooltip) {
++    return IconButton(
++      tooltip: translate(tooltip),
++      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
++      padding: EdgeInsets.zero,
++      icon: const Icon(Icons.content_copy_rounded,
++          size: 17, color: MyTheme.accent),
++      onPressed: () {
++        // Read at press time: the ID/password may change after build.
++        Clipboard.setData(ClipboardData(text: getText()));
++        showToast(translate('Copied'));
++      },
+     );
+   }
+ 
+@@ -196,8 +275,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -5375,16 +5863,57 @@ index e7029baa5..36ca87c40 100644
            ).marginOnly(top: 5),
            Expanded(
              child: Padding(
-@@ -241,6 +246,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
-                         ),
-                         style: TextStyle(
-                           fontSize: 22,
-+                          fontWeight: FontWeight.w600,
-+                          letterSpacing: 0.5,
-                         ),
-                       ).workaroundFreezeLinuxMint(),
+@@ -226,23 +307,33 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                      ),
-@@ -302,9 +309,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+                   ),
+                   Flexible(
+-                    child: GestureDetector(
+-                      onDoubleTap: () {
+-                        Clipboard.setData(
+-                            ClipboardData(text: model.serverId.text));
+-                        showToast(translate("Copied"));
+-                      },
+-                      child: TextFormField(
+-                        controller: model.serverId,
+-                        readOnly: true,
+-                        decoration: InputDecoration(
+-                          border: InputBorder.none,
+-                          contentPadding: EdgeInsets.only(top: 10, bottom: 10),
+-                        ),
+-                        style: TextStyle(
+-                          fontSize: 22,
++                    child: Row(
++                      children: [
++                        Expanded(
++                          child: GestureDetector(
++                            onDoubleTap: () {
++                              Clipboard.setData(
++                                  ClipboardData(text: model.serverId.text));
++                              showToast(translate("Copied"));
++                            },
++                            child: TextFormField(
++                              controller: model.serverId,
++                              readOnly: true,
++                              decoration: InputDecoration(
++                                border: InputBorder.none,
++                                contentPadding:
++                                    EdgeInsets.only(top: 10, bottom: 10),
++                              ),
++                              style: TextStyle(
++                                fontSize: 22,
++                                fontWeight: FontWeight.w600,
++                                letterSpacing: 0.5,
++                              ),
++                            ).workaroundFreezeLinuxMint(),
++                          ),
+                         ),
+-                      ).workaroundFreezeLinuxMint(),
++                        _smallCopyButton(() => model.serverId.text, 'Copy ID'),
++                      ],
+                     ),
+                   )
+                 ],
+@@ -302,9 +393,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -5398,7 +5927,7 @@ index e7029baa5..36ca87c40 100644
            ),
            Expanded(
              child: Padding(
-@@ -337,7 +346,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -337,10 +430,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                contentPadding:
                                    EdgeInsets.only(top: 14, bottom: 10),
                              ),
@@ -5407,7 +5936,13 @@ index e7029baa5..36ca87c40 100644
                            ).workaroundFreezeLinuxMint(),
                          ),
                        ),
-@@ -387,6 +396,137 @@ class _DesktopHomePageState extends State<DesktopHomePage>
++                      _smallCopyButton(
++                          () => model.serverPasswd.text, 'Copy Password')
++                          .marginOnly(right: 4, top: 4),
+                       if (showOneTime)
+                         AnimatedRotationWidget(
+                           onPressed: () => bind.mainUpdateTemporaryPassword(),
+@@ -387,6 +483,458 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      );
    }
  
@@ -5449,6 +5984,274 @@ index e7029baa5..36ca87c40 100644
 +    );
 +  }
 +
++  // Pixel Desk: update check against GitHub releases. Runs once silently
++  // at startup (only notifies when an update exists) and manually from
++  // this button. Downloading and launching the installer always require
++  // an explicit user click; nothing auto-installs.
++  buildCheckUpdateButton(BuildContext context) {
++    return Padding(
++      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
++      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
++        style: OutlinedButton.styleFrom(alignment: Alignment.center),
++        icon: const Icon(Icons.system_update_alt_rounded, size: 18),
++        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('Check update'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
++        onPressed: () => _checkForUpdate(context),
++      )),
++    );
++  }
++
++  static bool _pixelUpdateChecked = false;
++
++  bool _isNewerVersion(String latest, String current) {
++    List<int> parse(String v) {
++      v = v.trim();
++      if (v.startsWith('v') || v.startsWith('V')) v = v.substring(1);
++      v = v.split('-').first.split('+').first;
++      return v
++          .split('.')
++          .map((part) =>
++              int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
++          .toList();
++    }
++
++    final a = parse(latest);
++    final b = parse(current);
++    final len = a.length > b.length ? a.length : b.length;
++    for (var i = 0; i < len; i++) {
++      final av = i < a.length ? a[i] : 0;
++      final bv = i < b.length ? b[i] : 0;
++      if (av != bv) return av > bv;
++    }
++    return false;
++  }
++
++  // Only ever download an installer from this project's own GitHub
++  // release assets, whatever the API response contains.
++  bool _isPixelDeskReleaseAssetUrl(String url) {
++    final uri = Uri.tryParse(url);
++    return uri != null &&
++        uri.scheme == 'https' &&
++        uri.host == 'github.com' &&
++        uri.path.startsWith('/Shanto427/Pixel-Desk/releases/download/');
++  }
++
++  Future<void> _checkForUpdate(BuildContext context,
++      {bool silent = false}) async {
++    String title = translate('Check update');
++    String message;
++    String? releaseUrl;
++    String? downloadUrl;
++    String downloadTag = '';
++    int downloadSize = 0;
++    bool updateAvailable = false;
++    final client = HttpClient();
++    try {
++      final current = (await bind.mainGetVersion()).trim();
++      final request = await client
++          .getUrl(Uri.parse(
++              'https://api.github.com/repos/Shanto427/Pixel-Desk/releases/latest'))
++          .timeout(const Duration(seconds: 15));
++      request.headers.set(HttpHeaders.userAgentHeader, 'Pixel Desk');
++      request.headers.set(HttpHeaders.acceptHeader,
++          'application/vnd.github+json');
++      final response =
++          await request.close().timeout(const Duration(seconds: 15));
++      final body = await response.transform(utf8.decoder).join();
++      if (response.statusCode == 404) {
++        message =
++            '${translate('No release has been published yet.')}\n\n'
++            '${translate('Current version')}: $current';
++      } else if (response.statusCode != 200) {
++        message =
++            '${translate('Could not check for updates.')} '
++            '(HTTP ${response.statusCode})';
++      } else {
++        final data = jsonDecode(body);
++        final tag = (data is Map ? '${data['tag_name'] ?? ''}' : '').trim();
++        final name = (data is Map ? '${data['name'] ?? ''}' : '').trim();
++        releaseUrl =
++            (data is Map ? '${data['html_url'] ?? ''}' : '').trim();
++        if (releaseUrl.isEmpty) releaseUrl = null;
++        if (tag.isNotEmpty && _isNewerVersion(tag, current)) {
++          updateAvailable = true;
++          downloadTag = tag;
++          title = translate('Update available');
++          message = '${translate('A new version is available')}: '
++              '${name.isNotEmpty ? name : tag}\n\n'
++              '${translate('Current version')}: $current\n'
++              '${translate('Latest version')}: $tag';
++          // Pick the Windows installer asset, if the release has one.
++          final assets = data is Map ? data['assets'] : null;
++          if (Platform.isWindows && assets is List) {
++            Map? chosen;
++            for (final asset in assets) {
++              if (asset is! Map) continue;
++              final assetName = '${asset['name'] ?? ''}';
++              final assetUrl = '${asset['browser_download_url'] ?? ''}';
++              final assetSize = asset['size'];
++              if (!assetName.toLowerCase().endsWith('.exe') ||
++                  !_isPixelDeskReleaseAssetUrl(assetUrl) ||
++                  assetSize is! int ||
++                  assetSize <= 0) {
++                continue;
++              }
++              chosen ??= asset;
++              if (assetName.contains('x86_64')) {
++                chosen = asset;
++                break;
++              }
++            }
++            if (chosen != null) {
++              downloadUrl = '${chosen['browser_download_url']}';
++              downloadSize = chosen['size'] as int;
++            }
++          }
++        } else if (tag.isNotEmpty) {
++          message = '${translate('You are using the latest version.')}\n\n'
++              '${translate('Current version')}: $current';
++        } else {
++          message = translate('Could not check for updates.');
++        }
++      }
++    } catch (e) {
++      message = '${translate('Could not check for updates.')}\n\n$e';
++    } finally {
++      client.close(force: true);
++    }
++    // Startup check: stay silent unless there is an update to offer.
++    if (silent && !updateAvailable) return;
++    if (!context.mounted) return;
++    await showDialog<void>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        title: Text(title),
++        content: SizedBox(width: 360, child: Text(message)),
++        actions: [
++          TextButton(
++              onPressed: () => Navigator.pop(ctx),
++              child: Text(translate('Close'))),
++          if (releaseUrl != null)
++            TextButton(
++              onPressed: () async {
++                await launchUrl(Uri.parse(releaseUrl!));
++                if (ctx.mounted) Navigator.pop(ctx);
++              },
++              child: Text(translate('Open release page')),
++            ),
++          if (downloadUrl != null)
++            ElevatedButton(
++              onPressed: () {
++                Navigator.pop(ctx);
++                if (context.mounted) {
++                  _downloadAndLaunchUpdate(
++                      context, downloadUrl!, downloadTag, downloadSize);
++                }
++              },
++              child: Text(translate('Download & install')),
++            ),
++        ],
++      ),
++    );
++  }
++
++  // Downloads the release installer to the temp folder with a progress
++  // dialog, verifies its size, then launches it. Only reached from the
++  // user's "Download & install" click; the installer itself still shows
++  // its normal UI, so nothing installs silently in this build.
++  Future<void> _downloadAndLaunchUpdate(BuildContext context, String url,
++      String tag, int expectedSize) async {
++    if (!_isPixelDeskReleaseAssetUrl(url) || expectedSize <= 0) return;
++    double? progress;
++    String? error;
++    bool started = false;
++    await showDialog<void>(
++      context: context,
++      barrierDismissible: false,
++      builder: (ctx) => StatefulBuilder(
++        builder: (ctx, setDlgState) {
++          if (!started) {
++            started = true;
++            Future.microtask(() async {
++              final client = HttpClient();
++              try {
++                final safeTag = tag.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
++                final file = File(
++                    '${Directory.systemTemp.path}${Platform.pathSeparator}Pixel-Desk-update-$safeTag.exe');
++                final request = await client
++                    .getUrl(Uri.parse(url))
++                    .timeout(const Duration(seconds: 30));
++                request.headers.set(HttpHeaders.userAgentHeader, 'Pixel Desk');
++                final response =
++                    await request.close().timeout(const Duration(seconds: 30));
++                if (response.statusCode != 200) {
++                  throw Exception('HTTP ${response.statusCode}');
++                }
++                final total = response.contentLength > 0
++                    ? response.contentLength
++                    : expectedSize;
++                var received = 0;
++                var shownPercent = -1;
++                final sink = file.openWrite();
++                try {
++                  await for (final chunk in response) {
++                    sink.add(chunk);
++                    received += chunk.length;
++                    if (total > 0) {
++                      final percent = received * 100 ~/ total;
++                      if (percent != shownPercent && ctx.mounted) {
++                        shownPercent = percent;
++                        setDlgState(() => progress = received / total);
++                      }
++                    }
++                  }
++                } finally {
++                  await sink.close();
++                }
++                if (received <= 0 || received != expectedSize) {
++                  await file.delete().catchError((_) => file);
++                  throw Exception(
++                      '${translate('Download failed')} ($received/$expectedSize)');
++                }
++                await Process.start(file.path, [],
++                    mode: ProcessStartMode.detached);
++                if (ctx.mounted) Navigator.pop(ctx);
++                showToast(translate('Installer started'));
++              } catch (e) {
++                if (ctx.mounted) {
++                  setDlgState(() => error =
++                      '${translate('Could not download the update.')}\n\n$e');
++                }
++              } finally {
++                client.close(force: true);
++              }
++            });
++          }
++          return AlertDialog(
++            title: Text(translate('Downloading update')),
++            content: SizedBox(
++              width: 360,
++              child: error != null
++                  ? Text(error!)
++                  : Column(mainAxisSize: MainAxisSize.min, children: [
++                      LinearProgressIndicator(value: progress),
++                      const SizedBox(height: 12),
++                      Text(progress == null
++                          ? translate('Connecting...')
++                          : '${(progress! * 100).toStringAsFixed(0)}%'),
++                    ]),
++            ),
++            actions: [
++              if (error != null)
++                TextButton(
++                    onPressed: () => Navigator.pop(ctx),
++                    child: Text(translate('Close'))),
++            ],
++          );
++        },
++      ),
++    );
++  }
++
 +  void _showProfileDialog(BuildContext context) {
 +    final nameCtrl = TextEditingController(
 +        text: bind.mainGetLocalOption(key: 'pixel-profile-name'));
@@ -5459,6 +6262,9 @@ index e7029baa5..36ca87c40 100644
 +    String logoData = bind.mainGetLocalOption(key: 'pixel-profile-logo');
 +    final privacyTextCtrl = TextEditingController(
 +        text: bind.mainGetLocalOption(key: 'pixel-privacy-text'));
++    // Empty = default Pixel Web logo on the blurred privacy screen.
++    String privacyLogoData =
++        bind.mainGetLocalOption(key: 'pixel-privacy-logo');
 +    showDialog(
 +      context: context,
 +      builder: (ctx) => StatefulBuilder(
@@ -5466,7 +6272,8 @@ index e7029baa5..36ca87c40 100644
 +          title: Text(translate('My Profile')),
 +          content: SizedBox(
 +            width: 360,
-+            child: Column(mainAxisSize: MainAxisSize.min, children: [
++            child: SingleChildScrollView(
++                child: Column(mainAxisSize: MainAxisSize.min, children: [
 +              if (logoData.startsWith('data:image/'))
 +                Padding(
 +                  padding: const EdgeInsets.only(bottom: 12),
@@ -5505,13 +6312,60 @@ index e7029baa5..36ca87c40 100644
 +                  decoration: InputDecoration(
 +                      labelText: translate('Privacy status text'),
 +                      hintText: 'Work in progress')),
++              const SizedBox(height: 16),
++              const Divider(height: 1),
++              const SizedBox(height: 12),
++              Align(
++                alignment: Alignment.centerLeft,
++                child: Text(translate('Privacy logo'),
++                    style: Theme.of(ctx).textTheme.titleSmall),
++              ),
++              const SizedBox(height: 8),
++              if (privacyLogoData.startsWith('data:image/'))
++                Padding(
++                  padding: const EdgeInsets.only(bottom: 12),
++                  child: Image.memory(
++                      convert.base64Decode(privacyLogoData.split(',').last),
++                      height: 64,
++                      errorBuilder: (_, __, ___) => const SizedBox.shrink()),
++                ),
++              Row(
++                mainAxisAlignment: MainAxisAlignment.center,
++                children: [
++                  OutlinedButton.icon(
++                    icon: const Icon(Icons.image_outlined),
++                    label: Text(translate('Choose Privacy Logo')),
++                    onPressed: () async {
++                      final result = await FilePicker.platform
++                          .pickFiles(type: FileType.image, withData: true);
++                      final bytes = result?.files.single.bytes;
++                      if (bytes != null) {
++                        setDlgState(() => privacyLogoData =
++                            'data:image/png;base64,${convert.base64Encode(bytes)}');
++                      }
++                    },
++                  ),
++                  if (privacyLogoData.isNotEmpty)
++                    TextButton(
++                      onPressed: () =>
++                          setDlgState(() => privacyLogoData = ''),
++                      child: Text(translate('Use default')),
++                    ),
++                ],
++              ),
++              const SizedBox(height: 8),
++              Text(
++                translate(
++                    'Shown on the blurred privacy screen. Leave empty to use the Pixel Web logo.'),
++                style: Theme.of(ctx).textTheme.bodySmall,
++              ),
 +              const SizedBox(height: 8),
 +              Text(
 +                translate(
 +                    'This name, company and logo will be shown on the client side when connected.'),
 +                style: Theme.of(ctx).textTheme.bodySmall,
 +              ),
-+            ]),
++            ])),
 +          ),
 +          actions: [
 +            TextButton(
@@ -5531,6 +6385,8 @@ index e7029baa5..36ca87c40 100644
 +                await bind.mainSetLocalOption(
 +                    key: 'pixel-privacy-text',
 +                    value: privacyTextCtrl.text.trim());
++                await bind.mainSetLocalOption(
++                    key: 'pixel-privacy-logo', value: privacyLogoData);
 +                if (ctx.mounted) Navigator.pop(ctx);
 +                showToast(translate('Saved'));
 +              },
@@ -5545,7 +6401,7 @@ index e7029baa5..36ca87c40 100644
    buildTip(BuildContext context) {
      final isOutgoingOnly = bind.isOutgoingOnly();
      return Padding(
-@@ -630,8 +770,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -630,8 +1178,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                  begin: Alignment.centerLeft,
                  end: Alignment.centerRight,
                  colors: [
@@ -5556,8 +6412,100 @@ index e7029baa5..36ca87c40 100644
                  ],
                )),
                padding: EdgeInsets.all(20),
+@@ -881,6 +1429,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+         _updateWindowSize();
+       });
+     }
++    // Pixel Desk: once per process, silently check for an update at
++    // startup; a dialog appears only if a newer release exists.
++    if (!_pixelUpdateChecked) {
++      _pixelUpdateChecked = true;
++      WidgetsBinding.instance.addPostFrameCallback((_) {
++        if (mounted) _checkForUpdate(context, silent: true);
++      });
++    }
+     WidgetsBinding.instance.addObserver(this);
+   }
+ 
+diff --git a/flutter/lib/desktop/pages/desktop_setting_page.dart b/flutter/lib/desktop/pages/desktop_setting_page.dart
+index 617b96170..9d760b03d 100644
+--- a/flutter/lib/desktop/pages/desktop_setting_page.dart
++++ b/flutter/lib/desktop/pages/desktop_setting_page.dart
+@@ -1076,6 +1076,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
+               child: Column(children: [
+                 permissions(context),
+                 password(context),
++                pixelWhitelist(),
+                 _Card(title: '2FA', children: [tfa()]),
+                 if (!isChangeIdDisabled())
+                   _Card(title: 'ID', children: [changeId()]),
+@@ -1488,6 +1489,64 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
+         })));
+   }
+ 
++  // Pixel Desk: trusted whitelist. The host stores trusted controller IDs
++  // in the Config option 'pixel-trusted-keys' (JSON map id -> secret hash;
++  // see src/pixel_features.rs), so this must use mainGetOptionSync /
++  // mainSetOption (Config), not the LocalConfig binds. Only IDs are shown,
++  // never the stored hashes. Removing an ID revokes its passwordless
++  // login; it can be trusted again after a password-approved session.
++  Widget pixelWhitelist() {
++    Map<String, dynamic> readEntries() {
++      try {
++        final decoded =
++            jsonDecode(bind.mainGetOptionSync(key: 'pixel-trusted-keys'));
++        if (decoded is Map) {
++          return Map<String, dynamic>.from(decoded);
++        }
++      } catch (_) {}
++      return {};
++    }
++
++    final ids = readEntries().keys.toList()..sort();
++    return _Card(title: 'Whitelist', children: [
++      Padding(
++        padding: const EdgeInsets.only(left: _kContentHMargin),
++        child: Text(
++          translate(
++              'Trusted IDs can connect without a password. Remove an ID to revoke it.'),
++          style: Theme.of(context).textTheme.bodySmall,
++        ),
++      ),
++      if (ids.isEmpty)
++        Padding(
++          padding: const EdgeInsets.only(left: _kContentHMargin, top: 8),
++          child: Text(translate('No trusted IDs'),
++              style: TextStyle(color: disabledTextColor(context, !locked))),
++        )
++      else
++        ...ids.map((id) => Row(
++              children: [
++                Expanded(child: Text(id)),
++                TextButton(
++                  onPressed: locked
++                      ? null
++                      : () async {
++                          // Re-read before writing so a host-side update
++                          // since this page built is not clobbered.
++                          final entries = readEntries()..remove(id);
++                          await bind.mainSetOption(
++                              key: 'pixel-trusted-keys',
++                              value: jsonEncode(entries));
++                          if (mounted) setState(() {});
++                          showToast(translate('Removed'));
++                        },
++                  child: Text(translate('Remove')),
++                ),
++              ],
++            ).marginOnly(left: _kContentHMargin)),
++    ]);
++  }
++
+   Widget more(BuildContext context) {
+     bool enabled = !locked;
+     return _Card(title: 'Security', children: [
 diff --git a/flutter/lib/desktop/pages/install_page.dart b/flutter/lib/desktop/pages/install_page.dart
-index 58ff028f2..f855ad8f8 100644
+index 58ff028f2..3dcf751be 100644
 --- a/flutter/lib/desktop/pages/install_page.dart
 +++ b/flutter/lib/desktop/pages/install_page.dart
 @@ -68,7 +68,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
@@ -5593,8 +6541,619 @@ index 58ff028f2..f855ad8f8 100644
        debugPrint('Failed to check printer installation status: $e');
      } finally {
        showProgress.value = false;
+@@ -277,19 +277,8 @@ class _InstallPageBodyState extends State<_InstallPageBody>
+                       style: buttonStyle,
+                     ),
+                   ),
+-                  Offstage(
+-                    offstage: bind.installShowRunWithoutInstall(),
+-                    child: Obx(
+-                      () => OutlinedButton.icon(
+-                        icon: Icon(Icons.screen_share_outlined, size: 16),
+-                        label: Text(translate('Run without install')),
+-                        onPressed: btnEnabled.value
+-                            ? () => bind.installRunWithoutInstall()
+-                            : null,
+-                        style: buttonStyle,
+-                      ).marginOnly(left: 10),
+-                    ),
+-                  ),
++                  // Pixel Desk: installation is mandatory, so there is no
++                  // "Run without install" option here.
+                 ],
+               )
+             ],
+diff --git a/flutter/lib/desktop/pages/pixel_sessions_page.dart b/flutter/lib/desktop/pages/pixel_sessions_page.dart
+new file mode 100644
+index 000000000..b8acb5831
+--- /dev/null
++++ b/flutter/lib/desktop/pages/pixel_sessions_page.dart
+@@ -0,0 +1,583 @@
++// Pixel Desk: Sessions (session log + PDF report) and Clients (address book).
++//
++// Data is written by the Rust side into local options as JSON:
++//   'pixel-session-log':  [{"ts":..,"peer":"..","name":"..","dur":..,"blur":..}]
++//   'pixel-address-book': [{"id":"..","name":"..","note":"..","last":..}]
++// ts/last may be epoch seconds, epoch milliseconds or an ISO date string;
++// dur is seconds. Parsing here is deliberately tolerant of those shapes.
++
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++
++const _pixelIndigo = Color(0xFF4F46E5);
++const _pixelViolet = Color(0xFF7C3AED);
++
++String _s(dynamic v) => v == null ? '' : v.toString();
++
++int _tsMillis(dynamic v) {
++  if (v is num) {
++    final n = v.toInt();
++    if (n > 100000000000) return n; // already milliseconds
++    if (n > 100000000) return n * 1000; // seconds
++    return 0;
++  }
++  final parsed = DateTime.tryParse(_s(v));
++  return parsed?.millisecondsSinceEpoch ?? 0;
++}
++
++String _fmtDate(dynamic v) {
++  final ms = _tsMillis(v);
++  if (ms == 0) return _s(v);
++  final d = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
++  String two(int n) => n.toString().padLeft(2, '0');
++  return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
++}
++
++String _fmtDuration(dynamic v) {
++  final secs = v is num ? v.toInt() : int.tryParse(_s(v));
++  if (secs == null) return _s(v);
++  if (secs < 60) return '${secs}s';
++  final h = secs ~/ 3600;
++  final m = (secs % 3600) ~/ 60;
++  final s = secs % 60;
++  if (h > 0) return '${h}h ${m}m';
++  return s > 0 ? '${m}m ${s}s' : '${m}m';
++}
++
++bool _truthy(dynamic v) =>
++    v == true || v == 1 || _s(v).toLowerCase() == 'true' || _s(v) == 'Y';
++
++List<Map<String, dynamic>> _readOptionList(String key) {
++  try {
++    final raw = bind.mainGetLocalOption(key: key);
++    if (raw.trim().isEmpty) return [];
++    final decoded = jsonDecode(raw);
++    if (decoded is List) {
++      return decoded
++          .whereType<Map>()
++          .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
++          .toList();
++    }
++  } catch (_) {
++    // Malformed option: show an empty list instead of crashing the home page.
++  }
++  return [];
++}
++
++Widget _header(BuildContext context, String title,
++    {required VoidCallback onRefresh, Widget? action}) {
++  return Padding(
++    padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
++    child: Row(
++      children: [
++        Expanded(
++          child: Text(translate(title),
++              style: Theme.of(context)
++                  .textTheme
++                  .titleMedium
++                  ?.copyWith(fontWeight: FontWeight.w600)),
++        ),
++        if (action != null) action,
++        IconButton(
++          tooltip: translate('Refresh'),
++          icon: const Icon(Icons.refresh, size: 20, color: _pixelIndigo),
++          onPressed: onRefresh,
++        ),
++      ],
++    ),
++  );
++}
++
++Widget _emptyState(String text) {
++  return Center(
++    child: Padding(
++      padding: const EdgeInsets.all(24),
++      child: Text(translate(text),
++          textAlign: TextAlign.center,
++          style: const TextStyle(color: Colors.grey)),
++    ),
++  );
++}
++
++BoxDecoration _cardDecoration(BuildContext context) {
++  return BoxDecoration(
++    color: Theme.of(context).colorScheme.background,
++    border: Border.all(color: _pixelIndigo.withOpacity(0.35)),
++    borderRadius: BorderRadius.circular(10),
++  );
++}
++
++// ---------------------------------------------------------------------------
++// Sessions
++// ---------------------------------------------------------------------------
++
++class PixelSessionsView extends StatefulWidget {
++  const PixelSessionsView({Key? key}) : super(key: key);
++
++  @override
++  State<PixelSessionsView> createState() => _PixelSessionsViewState();
++}
++
++class _PixelSessionsViewState extends State<PixelSessionsView> {
++  List<Map<String, dynamic>> _sessions = [];
++
++  @override
++  void initState() {
++    super.initState();
++    _sessions = _load();
++  }
++
++  @override
++  void didUpdateWidget(covariant PixelSessionsView oldWidget) {
++    super.didUpdateWidget(oldWidget);
++    // Home page rebuilds when the tab changes: pick up sessions logged
++    // since this view was first built.
++    _sessions = _load();
++  }
++
++  List<Map<String, dynamic>> _load() {
++    final list = _readOptionList('pixel-session-log');
++    list.sort((a, b) => _tsMillis(b['ts']).compareTo(_tsMillis(a['ts'])));
++    return list;
++  }
++
++  void _refresh() => setState(() => _sessions = _load());
++
++  @override
++  Widget build(BuildContext context) {
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: [
++        _header(context, 'Sessions', onRefresh: _refresh),
++        Expanded(
++          child: _sessions.isEmpty
++              ? _emptyState(
++                  'No sessions yet. Finished sessions will appear here.')
++              : ListView.separated(
++                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
++                  itemCount: _sessions.length,
++                  separatorBuilder: (_, __) => const SizedBox(height: 8),
++                  itemBuilder: (context, i) {
++                    final s = _sessions[i];
++                    final name = _s(s['name']);
++                    final peer = _s(s['peer']);
++                    final blur = _truthy(s['blur']);
++                    return Container(
++                      decoration: _cardDecoration(context),
++                      child: ListTile(
++                        leading: const CircleAvatar(
++                          backgroundColor: _pixelIndigo,
++                          child: Icon(Icons.history,
++                              color: Colors.white, size: 20),
++                        ),
++                        title: Text(name.isNotEmpty ? name : peer,
++                            maxLines: 1, overflow: TextOverflow.ellipsis),
++                        subtitle: Text(
++                          '${_fmtDate(s['ts'])}  •  '
++                          '${translate('Duration')}: ${_fmtDuration(s['dur'])}'
++                          '${peer.isNotEmpty && name.isNotEmpty ? '  •  ID: $peer' : ''}'
++                          '${blur ? '  •  ${translate('Privacy blur used')}' : ''}',
++                          maxLines: 2,
++                          overflow: TextOverflow.ellipsis,
++                        ),
++                        trailing: OutlinedButton.icon(
++                          style: OutlinedButton.styleFrom(
++                            foregroundColor: _pixelViolet,
++                            side: const BorderSide(color: _pixelViolet),
++                            visualDensity: VisualDensity.compact,
++                          ),
++                          icon: const Icon(Icons.picture_as_pdf_outlined,
++                              size: 16),
++                          label: const Text('PDF'),
++                          onPressed: () => _exportPdf(context, s),
++                        ),
++                      ),
++                    );
++                  },
++                ),
++        ),
++      ],
++    );
++  }
++
++  Future<void> _exportPdf(
++      BuildContext context, Map<String, dynamic> session) async {
++    try {
++      final file = await _writeSessionPdf(session);
++      if (!context.mounted) return;
++      await showDialog<void>(
++        context: context,
++        builder: (ctx) => AlertDialog(
++          title: Text(translate('Session report saved')),
++          content: SelectableText(file.path),
++          actions: [
++            TextButton(
++              onPressed: () {
++                Clipboard.setData(ClipboardData(text: file.path));
++                showToast(translate('Copied'));
++              },
++              child: Text(translate('Copy path')),
++            ),
++            ElevatedButton(
++              onPressed: () => Navigator.pop(ctx),
++              child: Text(translate('OK')),
++            ),
++          ],
++        ),
++      );
++    } catch (e) {
++      if (!context.mounted) return;
++      await showDialog<void>(
++        context: context,
++        builder: (ctx) => AlertDialog(
++          title: Text(translate('Failed')),
++          content: Text('$e'),
++          actions: [
++            ElevatedButton(
++              onPressed: () => Navigator.pop(ctx),
++              child: Text(translate('OK')),
++            ),
++          ],
++        ),
++      );
++    }
++  }
++}
++
++Future<File> _writeSessionPdf(Map<String, dynamic> s) async {
++  final name = _s(s['name']);
++  final peer = _s(s['peer']);
++  final lines = <String>[
++    'Session Report',
++    '',
++    'Date: ${_fmtDate(s['ts'])}',
++    'Client: ${name.isNotEmpty ? name : peer}',
++    if (peer.isNotEmpty) 'Client ID: $peer',
++    'Duration: ${_fmtDuration(s['dur'])}',
++    'Privacy blur: ${_truthy(s['blur']) ? 'Yes' : 'No'}',
++    '',
++    'Generated by Pixel Desk',
++  ];
++  final bytes = _buildSimplePdf(lines);
++
++  final home = Platform.environment['USERPROFILE'] ??
++      Platform.environment['HOME'] ??
++      '';
++  Directory? dir;
++  if (home.isNotEmpty) {
++    for (final sub in ['Downloads', 'Documents']) {
++      final candidate = Directory('$home${Platform.pathSeparator}$sub');
++      if (await candidate.exists()) {
++        dir = candidate;
++        break;
++      }
++    }
++    dir ??= Directory(home);
++  }
++  final saveDir = dir ?? Directory.systemTemp;
++
++  final stamp = DateTime.now();
++  String two(int n) => n.toString().padLeft(2, '0');
++  final safePeer = peer.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
++  final fileName = 'pixel-session-${stamp.year}${two(stamp.month)}'
++      '${two(stamp.day)}-${two(stamp.hour)}${two(stamp.minute)}'
++      '${two(stamp.second)}${safePeer.isEmpty ? '' : '-$safePeer'}.pdf';
++  final file = File('${saveDir.path}${Platform.pathSeparator}$fileName');
++  await file.writeAsBytes(bytes, flush: true);
++  return file;
++}
++
++/// Minimal one-page PDF written by hand (no extra pub dependency).
++/// First line after the header band is treated as the report title.
++List<int> _buildSimplePdf(List<String> lines) {
++  String esc(String text) {
++    final buf = StringBuffer();
++    for (final rune in text.runes) {
++      if (rune == 0x5C || rune == 0x28 || rune == 0x29) {
++        buf.write('\\${String.fromCharCode(rune)}');
++      } else if (rune >= 32 && rune < 127) {
++        buf.writeCharCode(rune);
++      } else if (rune == 0x2022) {
++        buf.write('-');
++      } else {
++        buf.write('?');
++      }
++    }
++    return buf.toString();
++  }
++
++  final content = StringBuffer()
++    // Indigo header band with the Pixel Web name.
++    ..writeln('0.31 0.27 0.90 rg')
++    ..writeln('0 742 595 100 re f')
++    ..writeln('BT /F2 26 Tf 1 1 1 rg 48 782 Td (Pixel Web) Tj ET')
++    ..writeln('BT /F1 11 Tf 1 1 1 rg 48 762 Td (Pixel Desk) Tj ET');
++  var y = 700;
++  for (var i = 0; i < lines.length; i++) {
++    final line = lines[i];
++    if (line.isNotEmpty) {
++      if (i == 0) {
++        content.writeln(
++            'BT /F2 18 Tf 0.12 0.12 0.18 rg 48 $y Td (${esc(line)}) Tj ET');
++      } else {
++        content.writeln(
++            'BT /F1 12 Tf 0.12 0.12 0.18 rg 48 $y Td (${esc(line)}) Tj ET');
++      }
++    }
++    y -= i == 0 ? 34 : 24;
++  }
++  final contentStr = content.toString();
++
++  final objects = <String>[
++    '<< /Type /Catalog /Pages 2 0 R >>',
++    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
++    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] '
++        '/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> '
++        '/Contents 6 0 R >>',
++    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
++    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
++    '<< /Length ${contentStr.length} >>\nstream\n${contentStr}endstream',
++  ];
++
++  final pdf = StringBuffer('%PDF-1.4\n');
++  final offsets = <int>[];
++  for (var i = 0; i < objects.length; i++) {
++    offsets.add(pdf.length);
++    pdf.write('${i + 1} 0 obj\n${objects[i]}\nendobj\n');
++  }
++  final xrefPos = pdf.length;
++  pdf.write('xref\n0 ${objects.length + 1}\n');
++  pdf.write('0000000000 65535 f \n');
++  for (final offset in offsets) {
++    pdf.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
++  }
++  pdf.write('trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n'
++      'startxref\n$xrefPos\n%%EOF\n');
++  // Everything above is plain ASCII after esc(), so latin1 == byte offsets.
++  return latin1.encode(pdf.toString());
++}
++
++// ---------------------------------------------------------------------------
++// Clients
++// ---------------------------------------------------------------------------
++
++class PixelClientsView extends StatefulWidget {
++  const PixelClientsView({Key? key}) : super(key: key);
++
++  @override
++  State<PixelClientsView> createState() => _PixelClientsViewState();
++}
++
++class _PixelClientsViewState extends State<PixelClientsView> {
++  List<Map<String, dynamic>> _clients = [];
++
++  @override
++  void initState() {
++    super.initState();
++    _clients = _load();
++  }
++
++  @override
++  void didUpdateWidget(covariant PixelClientsView oldWidget) {
++    super.didUpdateWidget(oldWidget);
++    _clients = _load();
++  }
++
++  List<Map<String, dynamic>> _load() {
++    final list = _readOptionList('pixel-address-book');
++    list.sort((a, b) {
++      final byLast = _tsMillis(b['last']).compareTo(_tsMillis(a['last']));
++      if (byLast != 0) return byLast;
++      return _s(a['name']).toLowerCase().compareTo(_s(b['name']).toLowerCase());
++    });
++    return list;
++  }
++
++  void _refresh() => setState(() => _clients = _load());
++
++  Future<void> _save() async {
++    await bind.mainSetLocalOption(
++        key: 'pixel-address-book', value: jsonEncode(_clients));
++    _refresh();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: [
++        _header(
++          context,
++          'Clients',
++          onRefresh: _refresh,
++          action: OutlinedButton.icon(
++            style: OutlinedButton.styleFrom(
++              foregroundColor: _pixelIndigo,
++              side: const BorderSide(color: _pixelIndigo),
++              visualDensity: VisualDensity.compact,
++            ),
++            icon: const Icon(Icons.person_add_outlined, size: 16),
++            label: Text(translate('Add Client')),
++            onPressed: () => _editClient(context, null),
++          ),
++        ),
++        Expanded(
++          child: _clients.isEmpty
++              ? _emptyState(
++                  'No clients yet. Add a client to connect with one tap.')
++              : ListView.separated(
++                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
++                  itemCount: _clients.length,
++                  separatorBuilder: (_, __) => const SizedBox(height: 8),
++                  itemBuilder: (context, i) {
++                    final c = _clients[i];
++                    final name = _s(c['name']);
++                    final id = _s(c['id']);
++                    final note = _s(c['note']);
++                    final last = _fmtDate(c['last']);
++                    final subtitle = <String>[
++                      if (id.isNotEmpty) 'ID: $id',
++                      if (note.isNotEmpty) note,
++                      if (last.isNotEmpty)
++                        '${translate('Last session')}: $last',
++                    ].join('  •  ');
++                    return Container(
++                      decoration: _cardDecoration(context),
++                      child: ListTile(
++                        leading: const CircleAvatar(
++                          backgroundColor: _pixelViolet,
++                          child: Icon(Icons.person_outline,
++                              color: Colors.white, size: 20),
++                        ),
++                        title: Text(name.isNotEmpty ? name : id,
++                            maxLines: 1, overflow: TextOverflow.ellipsis),
++                        subtitle: subtitle.isEmpty
++                            ? null
++                            : Text(subtitle,
++                                maxLines: 2,
++                                overflow: TextOverflow.ellipsis),
++                        trailing: Row(
++                          mainAxisSize: MainAxisSize.min,
++                          children: [
++                            IconButton(
++                              tooltip: translate('Edit'),
++                              icon: const Icon(Icons.edit_outlined,
++                                  size: 19, color: _pixelIndigo),
++                              onPressed: () => _editClient(context, i),
++                            ),
++                            IconButton(
++                              tooltip: translate('Connect'),
++                              icon: const Icon(Icons.play_circle_fill,
++                                  size: 24, color: _pixelIndigo),
++                              onPressed: id.isEmpty
++                                  ? null
++                                  : () {
++                                      connect(context, id);
++                                    },
++                            ),
++                          ],
++                        ),
++                        onTap: id.isEmpty
++                            ? null
++                            : () {
++                                connect(context, id);
++                              },
++                      ),
++                    );
++                  },
++                ),
++        ),
++      ],
++    );
++  }
++
++  /// Add (index == null) or edit a client. ID is only editable when adding,
++  /// so an existing client's ID (and its history) cannot be changed by typo.
++  Future<void> _editClient(BuildContext context, int? index) async {
++    final existing = index == null ? null : _clients[index];
++    final idCtrl = TextEditingController(text: _s(existing?['id']));
++    final nameCtrl = TextEditingController(text: _s(existing?['name']));
++    final noteCtrl = TextEditingController(text: _s(existing?['note']));
++    var error = '';
++    await showDialog<void>(
++      context: context,
++      builder: (ctx) => StatefulBuilder(
++        builder: (ctx, setDlgState) => AlertDialog(
++          title: Text(translate(index == null ? 'Add Client' : 'Edit Client')),
++          content: SizedBox(
++            width: 340,
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                TextField(
++                  controller: idCtrl,
++                  readOnly: index != null,
++                  decoration: InputDecoration(
++                    labelText: translate('Client ID'),
++                    errorText: error.isEmpty ? null : error,
++                  ),
++                ),
++                TextField(
++                  controller: nameCtrl,
++                  decoration:
++                      InputDecoration(labelText: translate('Name')),
++                ),
++                TextField(
++                  controller: noteCtrl,
++                  maxLines: 3,
++                  decoration:
++                      InputDecoration(labelText: translate('Note')),
++                ),
++              ],
++            ),
++          ),
++          actions: [
++            if (index != null)
++              TextButton(
++                style: TextButton.styleFrom(foregroundColor: Colors.red),
++                onPressed: () async {
++                  _clients.removeAt(index!);
++                  await _save();
++                  if (ctx.mounted) Navigator.pop(ctx);
++                },
++                child: Text(translate('Delete')),
++              ),
++            TextButton(
++              onPressed: () => Navigator.pop(ctx),
++              child: Text(translate('Cancel')),
++            ),
++            ElevatedButton(
++              onPressed: () async {
++                final id = idCtrl.text.trim();
++                if (id.isEmpty) {
++                  setDlgState(() => error = translate('Client ID is required'));
++                  return;
++                }
++                if (index == null) {
++                  _clients.add({
++                    'id': id,
++                    'name': nameCtrl.text.trim(),
++                    'note': noteCtrl.text.trim(),
++                    'last': '',
++                  });
++                } else {
++                  _clients[index!]['name'] = nameCtrl.text.trim();
++                  _clients[index!]['note'] = noteCtrl.text.trim();
++                }
++                await _save();
++                if (ctx.mounted) Navigator.pop(ctx);
++                showToast(translate('Saved'));
++              },
++              child: Text(translate('Save')),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
 diff --git a/flutter/lib/models/input_model.dart b/flutter/lib/models/input_model.dart
-index 215e90c6e..2aeb32d8b 100644
+index 215e90c6e..ccf8b0b1a 100644
 --- a/flutter/lib/models/input_model.dart
 +++ b/flutter/lib/models/input_model.dart
 @@ -17,6 +17,7 @@ import '../../models/model.dart';
@@ -5605,7 +7164,15 @@ index 215e90c6e..2aeb32d8b 100644
  import '../common/widgets/keyboard_shortcuts/shortcut_utils.dart';
  import 'input_modifier_utils.dart';
  import 'local_flutter_shortcuts.dart';
-@@ -404,9 +405,38 @@ class InputModel {
+@@ -24,6 +25,7 @@ import 'wheel_page_scroll.dart';
+ import 'relative_mouse_model.dart';
+ import 'wheel_notch_accumulator.dart';
+ import '../common.dart';
++import '../common/shared_state.dart';
+ import '../consts.dart';
+ 
+ /// Mouse button enum.
+@@ -404,9 +406,15 @@ class InputModel {
    late final _localFlutterShortcuts = LocalFlutterShortcutDispatcher(
      onTriggered: (action) {
        final ffi = parent.target;
@@ -5616,37 +7183,124 @@ index 215e90c6e..2aeb32d8b 100644
 +      // keystrokes. It is never synced to the client's clipboard, so the
 +      // client cannot retrieve it later (including Win+V history).
 +      if (action == kShortcutActionSendClipboardKeystrokes) {
-+        unawaited(() async {
-+          final data = await Clipboard.getData(Clipboard.kTextPlain);
-+          final text = data?.text;
-+          if (ffi.closed) return;
-+          if (text != null && text.isNotEmpty) {
-+            bind.sessionInputString(sessionId: sessionId, value: text);
-+          } else {
-+            // No text: the clipboard holds files/folders (or an image).
-+            // Forward Ctrl+V so the file-clipboard paste happens in the
-+            // client's Explorer. (The Rust matcher makes this distinction
-+            // synchronously in map keyboard mode; this covers legacy mode.
-+            // Apps that put both file paths as text and files on the
-+            // clipboard will type the paths instead in legacy mode.)
-+            bind.sessionInputKey(
-+                sessionId: sessionId,
-+                name: 'v',
-+                down: false,
-+                press: true,
-+                alt: false,
-+                ctrl: !isMacOS,
-+                shift: false,
-+                command: isMacOS);
-+          }
-+        }());
++        unawaited(securePasteFromClipboard(ffi));
 +        return;
        }
 +      ffi.shortcutModel.onTriggered(action);
      },
    );
  
-@@ -1266,7 +1296,7 @@ class InputModel {
+@@ -496,6 +504,109 @@ class InputModel {
+   /// Check if the connected server supports relative mouse mode.
+   bool get isRelativeMouseModeSupported => _relativeMouse.isSupported;
+ 
++  bool _securePasteWarningOpen = false;
++
++  /// Pixel Desk secure paste: type the controller's clipboard text as
++  /// keystrokes. It is never synced to the client's clipboard, so the
++  /// client cannot retrieve it later (including Win+V history).
++  ///
++  /// If no privacy/blur mode is active on the client screen, warn first:
++  /// the typed text would be readable by the client. The user can enable
++  /// Blur 1 (when the peer supports it), paste anyway, or cancel.
++  Future<void> securePasteFromClipboard(FFI ffi) async {
++    final data = await Clipboard.getData(Clipboard.kTextPlain);
++    final text = data?.text;
++    if (ffi.closed) return;
++    if (text == null || text.isEmpty) {
++      // No text: the clipboard holds files/folders (or an image).
++      // Forward Ctrl+V so the file-clipboard paste happens in the
++      // client's Explorer. (The Rust matcher makes this distinction
++      // synchronously in map keyboard mode; this covers legacy mode.
++      // Apps that put both file paths as text and files on the
++      // clipboard will type the paths instead in legacy mode.)
++      bind.sessionInputKey(
++          sessionId: sessionId,
++          name: 'v',
++          down: false,
++          press: true,
++          alt: false,
++          ctrl: !isMacOS,
++          shift: false,
++          command: isMacOS);
++      return;
++    }
++    final pasteValue = text;
++    void pasteText() =>
++        bind.sessionInputString(sessionId: sessionId, value: pasteValue);
++
++    var privacyImpl = '';
++    if (Get.isRegistered<RxString>(tag: PrivacyModeState.tag(ffi.id))) {
++      privacyImpl = PrivacyModeState.find(ffi.id).value;
++    }
++    // Any active privacy mode (Blur 1/2 or stock Mode 1/2) hides the
++    // typed text from the client, so no warning is needed.
++    if (privacyImpl.isNotEmpty) {
++      pasteText();
++      return;
++    }
++    if (_securePasteWarningOpen) return;
++
++    final impls = ffi.ffiModel.pi
++            .platformAdditions[kPlatformAdditionsSupportedPrivacyModeImpl]
++        as List<dynamic>?;
++    final blurAvailable =
++        ffi.ffiModel.permissions['privacy_mode'] != false &&
++            !ffi.ffiModel.viewOnly &&
++            (impls?.any((e) =>
++                    e is List && e.isNotEmpty && e[0] == kPrivacyModeImplBlur) ??
++                false);
++
++    _securePasteWarningOpen = true;
++    ffi.dialogManager.show((setState, close, context) {
++      void done() {
++        _securePasteWarningOpen = false;
++        close();
++      }
++
++      return CustomAlertDialog(
++        title: Text(translate('Blur is off')),
++        content: Text(translate(blurAvailable
++            ? 'Privacy blur is not active, so the client can read what you paste. Enable Blur 1 first?'
++            : 'Privacy blur is not active, so the client can read what you paste. Blur is not available for this device.')),
++        actions: [
++          dialogButton('Cancel', onPressed: done, isOutline: true),
++          dialogButton('Paste anyway',
++              onPressed: () {
++                done();
++                pasteText();
++              },
++              isOutline: true),
++          if (blurAvailable)
++            dialogButton('Enable Blur 1 and paste', onPressed: () async {
++              done();
++              bind.sessionTogglePrivacyMode(
++                  sessionId: sessionId,
++                  implKey: kPrivacyModeImplBlur,
++                  on: true);
++              // Wait until the peer reports Blur 1 active (max ~3s) so the
++              // text is not typed while the client screen is still clear.
++              for (var i = 0; i < 30 && !ffi.closed; i++) {
++                if (Get.isRegistered<RxString>(
++                        tag: PrivacyModeState.tag(ffi.id)) &&
++                    PrivacyModeState.find(ffi.id).value ==
++                        kPrivacyModeImplBlur) {
++                  break;
++                }
++                await Future.delayed(const Duration(milliseconds: 100));
++              }
++              if (!ffi.closed) pasteText();
++            }),
++        ],
++        onCancel: done,
++      );
++    }, clickMaskDismiss: false, backDismiss: false);
++  }
++
+   InputModel(this.parent) {
+     initSideButtonChannel();
+     sessionId = parent.target!.sessionId;
+@@ -1266,7 +1377,7 @@ class InputModel {
      final keyName = physicalKeyName(key);
      if (keyName == null) return null;
      final config = ShortcutModel.config(active: true);
@@ -5655,7 +7309,7 @@ index 215e90c6e..2aeb32d8b 100644
      final mods = <String>[];
      if (isMacOS || isIOS || isWebOnMacOs) {
        if (commandPressed) mods.add('primary');
-@@ -1276,6 +1306,19 @@ class InputModel {
+@@ -1276,6 +1387,19 @@ class InputModel {
      }
      if (altPressed) mods.add('alt');
      if (shiftPressed) mods.add('shift');
@@ -5676,7 +7330,7 @@ index 215e90c6e..2aeb32d8b 100644
        final action = binding['action'];
        final key = binding['key'];
 diff --git a/flutter/lib/models/shortcut_model.dart b/flutter/lib/models/shortcut_model.dart
-index 20014a5bd..b201de168 100644
+index 20014a5bd..116b7a847 100644
 --- a/flutter/lib/models/shortcut_model.dart
 +++ b/flutter/lib/models/shortcut_model.dart
 @@ -2,11 +2,13 @@ import 'dart:async';
@@ -5693,7 +7347,7 @@ index 20014a5bd..b201de168 100644
  import '../common/widgets/keyboard_shortcuts/shortcut_utils.dart';
  import '../common/widgets/keyboard_shortcuts/shortcut_actions.dart';
  import '../common/widgets/toolbar.dart'
-@@ -108,6 +110,16 @@ class ShortcutModel {
+@@ -108,6 +110,14 @@ class ShortcutModel {
        final cb = _callbacks[actionId];
        if (cb != null) {
          await cb();
@@ -5701,15 +7355,26 @@ index 20014a5bd..b201de168 100644
 +        // Pixel Desk secure paste fallback (toolbar callback not built
 +        // yet): type the controller's clipboard text; never sync it to
 +        // the client's clipboard.
-+        final data = await Clipboard.getData(Clipboard.kTextPlain);
-+        final text = data?.text;
 +        final ffi = parent.target;
-+        if (text != null && text.isNotEmpty && ffi != null && !ffi.closed) {
-+          bind.sessionInputString(sessionId: ffi.sessionId, value: text);
++        if (ffi != null && !ffi.closed) {
++          await ffi.inputModel.securePasteFromClipboard(ffi);
 +        }
        } else {
          debugPrint('shortcut_triggered: no handler for $actionId');
        }
+diff --git a/flutter/pubspec.yaml b/flutter/pubspec.yaml
+index fdd11dbd8..85362c78f 100644
+--- a/flutter/pubspec.yaml
++++ b/flutter/pubspec.yaml
+@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
+ # Read more about iOS versioning at
+ # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+ # 1.1.9-1 works for android, but for ios it becomes 1.1.91, need to set it to 1.1.9-a.1 for iOS, will get 1.1.9.1, but iOS store not allow 4 numbers
+-version: 1.5.5+73
++version: 1.6.0+74
+ 
+ environment:
+   sdk: '^3.1.0'
 diff --git a/flutter/windows/runner/Runner.rc b/flutter/windows/runner/Runner.rc
 index 88d18544e..c78be5150 100644
 --- a/flutter/windows/runner/Runner.rc
@@ -7430,9 +9095,17 @@ zntAbRw{G?@p0KO+wzlfn0{rHd4rql5{bZQj)(A4!=9Dj`<4e(u{2r7ll+0_j-0<Ow
 u-d;LA?_LjYBxRXO0+&mBYuZ0gHCc|88Q94*NlRRdd9=B8d+`6~dH)a8y5Z#j
 
 diff --git a/libs/portable/Cargo.toml b/libs/portable/Cargo.toml
-index 0127e0def..9b35d9bd3 100644
+index 0127e0def..495296d26 100644
 --- a/libs/portable/Cargo.toml
 +++ b/libs/portable/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "rustdesk-portable-packer"
+-version = "1.5.5"
++version = "1.6.0"
+ edition = "2021"
+ description = "RustDesk Remote Desktop"
+ 
 @@ -27,10 +27,11 @@ windows = { version = "0.61", features = [
  native-windows-gui = {version = "1.0", default-features = false, features = ["animation-timer", "image-decoder"]}
  
@@ -8582,6 +10255,17 @@ z_bFm#I{iatZ~Pr<(>b2M|KT{kiNYQ8pCHZsXgS*OamlAsKZJsRWWDX-(fq+bqVaB;
 zxhGCcMLAnEUx%(w;G7QC1~9Y(f)uj)q!V#eS?$^1nxsk&rQHZ46RH2U!JCq;1p&^E
 L?$}y~;N<@T<lWk%
 
+diff --git a/res/PKGBUILD b/res/PKGBUILD
+index d7103f6aa..ed03f30df 100644
+--- a/res/PKGBUILD
++++ b/res/PKGBUILD
+@@ -1,5 +1,5 @@
+ pkgname=rustdesk
+-pkgver=1.5.5
++pkgver=1.6.0
+ pkgrel=0
+ epoch=
+ pkgdesc=""
 diff --git a/res/icon.ico b/res/icon.ico
 index d4cae4a69d725bff30f26df4bd50175dc1de2d89..e8b5a3dfc255fac2923d3a82b7ee144d90d7a81f 100644
 GIT binary patch
@@ -17926,6 +19610,39 @@ i{e)tJ1`S>>2>Jg+B0(d3<uLmI0000<MNUMnLSTZeZC_FV
 literal 0
 HcmV?d00001
 
+diff --git a/res/rpm-flutter-suse.spec b/res/rpm-flutter-suse.spec
+index ddf780612..f03ac8839 100644
+--- a/res/rpm-flutter-suse.spec
++++ b/res/rpm-flutter-suse.spec
+@@ -1,5 +1,5 @@
+ Name:       rustdesk
+-Version:    1.5.5
++Version:    1.6.0
+ Release:    0
+ Summary:    RPM package
+ License:    GPL-3.0
+diff --git a/res/rpm-flutter.spec b/res/rpm-flutter.spec
+index 2b80e9f41..f09e090fb 100644
+--- a/res/rpm-flutter.spec
++++ b/res/rpm-flutter.spec
+@@ -1,5 +1,5 @@
+ Name:       rustdesk
+-Version:    1.5.5
++Version:    1.6.0
+ Release:    0
+ Summary:    RPM package
+ License:    GPL-3.0
+diff --git a/res/rpm.spec b/res/rpm.spec
+index 08492e9ce..8071603e6 100644
+--- a/res/rpm.spec
++++ b/res/rpm.spec
+@@ -1,5 +1,5 @@
+ Name:       rustdesk
+-Version:    1.5.5
++Version:    1.6.0
+ Release:    0
+ Summary:    RPM package
+ License:    GPL-3.0
 diff --git a/res/tray-icon.ico b/res/tray-icon.ico
 index df8bdaccbd9df0c34ca00bb736ba2361f94e1705..713b24f88a4e42c35f2c5c1999ab9b5adc1f6ae3 100644
 GIT binary patch
@@ -18057,10 +19774,53 @@ zDel8XUS*s7ee=b#77MH7@4WmS@WX}0_>Rusc{$q^z79MVDUyXMeC!|zf9G|$A;#*q
 O@Sg}4xo~EP*#80bVj{T!
 
 diff --git a/src/client.rs b/src/client.rs
-index 438396a2c..cee1492e8 100644
+index 438396a2c..84b8c32ee 100644
 --- a/src/client.rs
 +++ b/src/client.rs
-@@ -3802,7 +3802,11 @@ impl LoginConfigHandler {
+@@ -2895,6 +2895,10 @@ pub struct LoginConfigHandler {
+     pub enable_trusted_devices: bool,
+     pub record_state: bool,
+     pub record_permission: bool,
++    // Pixel Desk: session log entry opened for this handler.
++    pixel_session_started: bool,
++    // Pixel Desk: privacy (blur) mode was on at some point this session.
++    pixel_blur_used: bool,
+ }
+ 
+ impl Deref for LoginConfigHandler {
+@@ -3021,6 +3025,8 @@ impl LoginConfigHandler {
+         self.shared_password = shared_password;
+         self.record_state = false;
+         self.record_permission = true;
++        self.pixel_session_started = false;
++        self.pixel_blur_used = false;
+ 
+         // `std::env::remove_var("IS_TERMINAL_ADMIN");` is called in `session_add_sync()` - `flutter_ffi.rs`.
+         let is_terminal_admin = conn_type == ConnType::TERMINAL
+@@ -3678,6 +3684,22 @@ impl LoginConfigHandler {
+     /// * `username` - The name of the peer.
+     /// * `pi` - The peer info.
+     pub fn handle_peer_info(&mut self, pi: &PeerInfo) {
++        // Pixel Desk: peer info means the session is authenticated and
++        // live; open the session-log / address-book entry once.
++        if !self.pixel_session_started {
++            self.pixel_session_started = true;
++            self.pixel_blur_used = self.config.privacy_mode.v;
++            let name = if !pi.hostname.is_empty() {
++                pi.hostname.clone()
++            } else {
++                pi.username.clone()
++            };
++            crate::common::pixel_features::record_session_start(
++                &self.id,
++                &name,
++                self.config.privacy_mode.v,
++            );
++        }
+         if !pi.version.is_empty() {
+             self.version = hbb_common::get_version_number(&pi.version);
+         }
+@@ -3802,7 +3824,11 @@ impl LoginConfigHandler {
          } else {
              (my_id, self.id.clone())
          };
@@ -18073,7 +19833,7 @@ index 438396a2c..cee1492e8 100644
          if avatar.is_empty() {
              avatar = serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(
                  "user_info",
-@@ -3816,7 +3820,19 @@ impl LoginConfigHandler {
+@@ -3816,7 +3842,19 @@ impl LoginConfigHandler {
              .unwrap_or_default();
          }
          avatar = resolve_avatar_url(avatar);
@@ -18094,23 +19854,145 @@ index 438396a2c..cee1492e8 100644
          if display_name.is_empty() {
              display_name =
                  serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option("user_info"))
-@@ -3873,7 +3889,10 @@ impl LoginConfigHandler {
+@@ -3869,11 +3907,30 @@ impl LoginConfigHandler {
+         } else {
+             Default::default()
+         };
++        let pixel_peer = pure_id.clone();
+         let mut lr = LoginRequest {
              username: pure_id,
              password: password.into(),
              my_id,
 -            my_name: display_name,
 +            my_name: {
++                // Pixel Desk markers (see pixel_features): privacy text,
++                // trusted-login secret (preset-id machine only) and the
++                // blur logo. The host strips all of them before the name
++                // is shown or logged, and acts on them only after auth.
++                let mut name = display_name;
 +                let t = LocalConfig::get_option("pixel-privacy-text");
-+                if t.trim().is_empty() { display_name } else { format!("{}\u{1}PIXELTEXT:{}", display_name, t.trim()) }
++                let t = t.trim().replace('\u{1}', " ");
++                if !t.is_empty() {
++                    name = format!("{name}\u{1}PIXELTEXT:{t}");
++                }
++                if let Some(secret) = crate::common::pixel_features::controller_trust_secret(&pixel_peer) {
++                    name = format!("{name}\u{1}PIXELTRUST:{secret}");
++                }
++                if let Some(logo) = crate::common::pixel_features::controller_privacy_logo() {
++                    name = format!("{name}\u{1}PIXELLOGO:{logo}");
++                }
++                name
 +            },
              my_platform,
              option: self.get_option_message(true).into(),
              session_id: self.session_id,
+@@ -3961,6 +4018,27 @@ impl LoginConfigHandler {
+             .unwrap_or(false)
+     }
+ 
++    /// Pixel Desk: note privacy (blur) mode was turned on this session,
++    /// so the log flag stays set even if it is off again at close.
++    pub fn pixel_mark_blur_used(&mut self) {
++        self.pixel_blur_used = true;
++    }
++
++    /// Pixel Desk: close this session's log entry, best effort. Called
++    /// from the io loop on every exit and from connection-error handling;
++    /// idempotent, and a missed call is still closed by the next session
++    /// start for the same peer.
++    pub fn pixel_session_end(&mut self) {
++        if self.pixel_session_started {
++            self.pixel_session_started = false;
++            crate::common::pixel_features::record_session_end(
++                &self.id,
++                Some(self.pixel_blur_used || self.config.privacy_mode.v),
++            );
++            self.pixel_blur_used = false;
++        }
++    }
++
+     pub fn get_conn_token(&self) -> Option<String> {
+         if self.password.is_empty() {
+             return None;
+@@ -5070,6 +5148,15 @@ pub trait Interface: Send + Clone + 'static + Sized {
+             let lc = lch.read().unwrap();
+             (lc.is_restarting_remote_device(), lc.direct, lc.received)
+         };
++        // Pixel Desk: close the session-log entry. The host service is
++        // already installed, so after a remote restart the existing
++        // "restarting" msgbox below drives the Flutter reconnect loop;
++        // `pixel-auto-reconnect-after-restart` = "N" opts out of it.
++        let is_restarting = is_restarting
++            && crate::common::pixel_features::auto_reconnect_after_restart();
++        if !is_restarting {
++            lch.write().unwrap().pixel_session_end();
++        }
+         if is_restarting {
+             log::info!("Restart remote device, suppress connection error: {err}");
+             // Flutter treats this as a reconnect control event. The text is kept
+diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
+index caa02e5e8..f12dea440 100644
+--- a/src/client/io_loop.rs
++++ b/src/client/io_loop.rs
+@@ -230,6 +230,9 @@ impl<T: InvokeUiSession> Remote<T> {
+                     }
+                     Err(error) => {
+                         self.handler.on_error(&error.to_string());
++                        if !self.handler.is_restarting_remote_device() {
++                            self.handler.lc.write().unwrap().pixel_session_end();
++                        }
+                         self.handle_disconnected(round);
+                         return;
+                     }
+@@ -252,6 +255,9 @@ impl<T: InvokeUiSession> Remote<T> {
+                     if kcp.is_some() {
+                         tokio::time::sleep(KCP_CLOSE_REASON_FLUSH_DELAY).await;
+                     }
++                    if !self.handler.is_restarting_remote_device() {
++                        self.handler.lc.write().unwrap().pixel_session_end();
++                    }
+                     self.handle_disconnected(round);
+                     return;
+                 }
+@@ -455,6 +461,13 @@ impl<T: InvokeUiSession> Remote<T> {
+                 self.handler.on_establish_connection_error(err.to_string());
+             }
+         }
++        // Pixel Desk: fill in the session log duration on every io-loop
++        // exit (clean UI close, peer close, timeout), not just on
++        // connection errors. A remote restart keeps the entry open; the
++        // reconnect round continues the same session.
++        if !self.handler.is_restarting_remote_device() {
++            self.handler.lc.write().unwrap().pixel_session_end();
++        }
+         self.handle_disconnected(round);
+         #[cfg(target_os = "android")]
+         for job in &mut self.write_jobs {
+@@ -2804,6 +2817,9 @@ impl<T: InvokeUiSession> Remote<T> {
+                 .insert("privacy-mode-impl-key".to_string(), impl_key);
+         }
+         self.handler.save_config(config);
++        if on {
++            self.handler.lc.write().unwrap().pixel_mark_blur_used();
++        }
+ 
+         self.handler.update_privacy_mode();
+     }
 diff --git a/src/common.rs b/src/common.rs
-index d974f58c9..7bc19d6eb 100644
+index d974f58c9..9304089ed 100644
 --- a/src/common.rs
 +++ b/src/common.rs
-@@ -2534,7 +2534,136 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
+@@ -40,6 +40,9 @@ use crate::{
+     ui_interface::{get_api_server as ui_get_api_server, get_option, set_option},
+ };
+ 
++#[path = "pixel_features.rs"]
++pub mod pixel_features;
++
+ #[derive(Debug, Eq, PartialEq)]
+ pub enum GrabState {
+     Ready,
+@@ -2534,7 +2537,149 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
      ThrottledInterval::new(i)
  }
  
@@ -18231,14 +20113,27 @@ index d974f58c9..7bc19d6eb 100644
 +        builtin.insert(keys::OPTION_DISABLE_CHANGE_ID.to_owned(), "Y".to_owned());
 +    }
 +
++    // The compiled-in Pixel Web preset id (see pixel_features) is what the
++    // trusted passwordless login checks against; it is not forced into the
++    // ID whitelist on its own, so connecting from another of the user's
++    // machines with ID + password keeps working. If a build-time whitelist
++    // is set, the preset id is merged in so it can never be locked out.
 +    let id_whitelist = option_env!("PIXEL_DESK_ID_WHITELIST")
 +        .map(str::trim)
 +        .filter(|v| !v.is_empty());
 +    if let Some(whitelist) = id_whitelist {
++        let whitelist = if whitelist
++            .split(',')
++            .any(|x| x.trim() == pixel_features::PIXEL_PRESET_ID)
++        {
++            whitelist.to_owned()
++        } else {
++            format!("{whitelist},{}", pixel_features::PIXEL_PRESET_ID)
++        };
 +        config::OVERWRITE_SETTINGS
 +            .write()
 +            .unwrap()
-+            .insert(keys::OPTION_ID_WHITELIST.to_owned(), whitelist.to_owned());
++            .insert(keys::OPTION_ID_WHITELIST.to_owned(), whitelist);
 +    }
 +}
 +
@@ -18248,7 +20143,7 @@ index d974f58c9..7bc19d6eb 100644
      if let Ok(data) = std::fs::read_to_string("./custom.txt") {
          read_custom_client(data.trim());
 diff --git a/src/core_main.rs b/src/core_main.rs
-index 751019995..f2545c2b0 100644
+index 751019995..a0acd9cf5 100644
 --- a/src/core_main.rs
 +++ b/src/core_main.rs
 @@ -43,6 +43,13 @@ fn finish_macos_update(result: hbb_common::ResultType<()>) -> Option<CoreMainAct
@@ -18265,6 +20160,31 @@ index 751019995..f2545c2b0 100644
      // Before global_init: with drm its is_x11() can read Config (allow-drm-capture), and Config
      // loads from a path named after the custom client's app name. global_init's first two steps
      // run first, for the custom client: its signature check uses libsodium, and the probe child
+@@ -145,7 +152,23 @@ pub fn core_main() -> Option<CoreMainAction> {
+     if _is_flutter_invoke_new_connection {
+         return core_main_invoke_new_connection(std::env::args()).map(CoreMainAction::StartUi);
+     }
+-    let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);
++    // Pixel Desk: installation is mandatory on Windows. Any renamed exe
++    // launched with no arguments on a machine where Pixel Desk is not
++    // installed goes to the install page instead of the portable main
++    // window (previously only a filename ending in `install.exe` did).
++    // Service/installer/helper invocations all carry arguments and are
++    // unaffected; `--noinstall` still clears this below, and debug builds
++    // stay portable for development.
++    let pixel_force_install = cfg!(windows)
++        && !cfg!(debug_assertions)
++        && args.is_empty()
++        && !_is_elevate
++        && !_is_run_as_system
++        && !config::is_disable_installation()
++        && !crate::platform::is_installed();
++    let click_setup = cfg!(windows)
++        && args.is_empty()
++        && (crate::common::is_setup(&arg_exe) || pixel_force_install);
+     if click_setup && !config::is_disable_installation() {
+         args.push("--install".to_owned());
+         flutter_args.push("--install".to_string());
 diff --git a/src/keyboard/shortcuts.rs b/src/keyboard/shortcuts.rs
 index e015e6eca..98c44e786 100644
 --- a/src/keyboard/shortcuts.rs
@@ -18941,6 +20861,458 @@ index d269c9772..dede3296b 100644
 +        ("privacy_mode_impl_blur_tip", ""),
      ].iter().cloned().collect();
  }
+diff --git a/src/pixel_features.rs b/src/pixel_features.rs
+new file mode 100644
+index 000000000..97df7e25e
+--- /dev/null
++++ b/src/pixel_features.rs
+@@ -0,0 +1,446 @@
++//! Pixel Desk next-version features (Rust core side).
++//!
++//! Declared from `common.rs` (`#[path = "pixel_features.rs"]`) so no other
++//! module file needs to change. Everything here is additive: stock paths
++//! keep working when the Pixel options below are empty.
++//!
++//! Login markers: the controller appends `\u{1}PIXEL<KEY>:<value>` segments
++//! to `LoginRequest.my_name` (same pattern as the existing `PIXELTEXT`).
++//! The host strips every marker in `handle_login_request_without_validation`
++//! before the name reaches the connection manager / audit log, but only
++//! *acts* on them after the connection is authorized (see
++//! `Connection::apply_pixel_pending`). Acting pre-auth would let any
++//! unauthenticated peer set the privacy text/logo or plant a trust secret.
++//!
++//! Trusted whitelist security model:
++//! - Passwordless login is accepted only when the peer id is the compiled-in
++//!   Pixel Web preset id AND the presented `PIXELTRUST` secret matches the
++//!   hash stored host-side in the `pixel-trusted-keys` config option
++//!   (JSON map id -> sha256 hex of the secret; the secret itself is never
++//!   stored on the host). The id alone is self-reported and never enough.
++//! - Secrets are per-host: generated/stored controller-side in the local
++//!   option `pixel-trust-secrets` (JSON map peer id -> secret), so a host
++//!   that learns its secret cannot impersonate the preset id to other
++//!   hosts. Each is first established on its host after a
++//!   password-authenticated (or client click-approved) session from the
++//!   preset id. It is a bearer secret: anyone who copies it from the
++//!   controller's local config can impersonate the preset id to that
++//!   host until the host entry is removed. Removing trust = delete the id
++//!   entry from `pixel-trusted-keys`, via Settings > Security > Whitelist
++//!   on the host (or `--option pixel-trusted-keys '{}'` on an installed,
++//!   elevated host, or by editing the config file).
++
++use hbb_common::{
++    config::{Config, LocalConfig},
++    log,
++    sha2::{Digest, Sha256},
++};
++use std::sync::Mutex;
++
++/// Pixel Web main controller id, compiled in. Only this id can ever be
++/// trusted for passwordless login, and only with a matching secret.
++pub const PIXEL_PRESET_ID: &str = "433641247";
++
++pub const OPT_TRUSTED_KEYS: &str = "pixel-trusted-keys";
++pub const OPT_TRUST_SECRETS: &str = "pixel-trust-secrets";
++pub const OPT_SESSION_LOG: &str = "pixel-session-log";
++pub const OPT_ADDRESS_BOOK: &str = "pixel-address-book";
++pub const OPT_PRIVACY_LOGO: &str = "pixel-privacy-logo";
++pub const OPT_AUTO_RECONNECT_RESTART: &str = "pixel-auto-reconnect-after-restart";
++
++/// Upper bound for the logo carried in the login name. Larger logos are
++/// skipped (the bundled logo is shown instead) rather than bloating every
++/// login request.
++pub const MAX_LOGO_CHARS: usize = 200_000;
++
++const SESSION_LOG_CAP: usize = 200;
++
++// Serializes read-modify-write of the JSON local options within this
++// process. Other Pixel Desk processes (main window vs session window) can
++// still race; entries are best-effort bookkeeping, not security state.
++static JSON_OPTION_LOCK: Mutex<()> = Mutex::new(());
++
++#[derive(Default)]
++pub struct PixelMarkers {
++    pub text: Option<String>,
++    pub trust_secret: Option<String>,
++    pub logo: Option<String>,
++}
++
++/// Split `my_name` into the display name and any Pixel markers.
++/// Unknown `\u{1}` segments are dropped from the display name too, so a
++/// peer cannot smuggle control characters into the CM window.
++pub fn parse_markers(my_name: &str) -> (String, PixelMarkers) {
++    let mut parts = my_name.split('\u{1}');
++    let name = parts.next().unwrap_or_default().to_owned();
++    let mut markers = PixelMarkers::default();
++    for part in parts {
++        if let Some(v) = part.strip_prefix("PIXELTEXT:") {
++            markers.text = Some(v.to_owned());
++        } else if let Some(v) = part.strip_prefix("PIXELTRUST:") {
++            markers.trust_secret = Some(v.to_owned());
++        } else if let Some(v) = part.strip_prefix("PIXELLOGO:") {
++            if v.len() <= MAX_LOGO_CHARS {
++                markers.logo = Some(v.to_owned());
++            } else {
++                log::warn!("Pixel Desk: ignoring oversized privacy logo in login");
++            }
++        }
++    }
++    (name, markers)
++}
++
++fn bare_id(id: &str) -> &str {
++    id.split('@').next().unwrap_or(id)
++}
++
++pub fn is_preset_id(id: &str) -> bool {
++    bare_id(id) == PIXEL_PRESET_ID
++}
++
++fn secret_hash(secret: &str) -> String {
++    let digest = Sha256::digest(secret.as_bytes());
++    digest.iter().map(|b| format!("{b:02x}")).collect()
++}
++
++fn ct_eq(a: &str, b: &str) -> bool {
++    let (a, b) = (a.as_bytes(), b.as_bytes());
++    if a.len() != b.len() {
++        return false;
++    }
++    let mut diff = 0u8;
++    for i in 0..a.len() {
++        diff |= a[i] ^ b[i];
++    }
++    diff == 0
++}
++
++fn trusted_map() -> serde_json::Map<String, serde_json::Value> {
++    serde_json::from_str::<serde_json::Value>(&Config::get_option(OPT_TRUSTED_KEYS))
++        .ok()
++        .and_then(|v| v.as_object().cloned())
++        .unwrap_or_default()
++}
++
++/// Host side: may this peer log in without a password?
++/// Never on id alone: preset id AND a stored, matching secret hash.
++pub fn trusted_login_ok(peer_id: &str, secret: Option<&str>) -> bool {
++    if !is_preset_id(peer_id) {
++        return false;
++    }
++    let Some(secret) = secret.filter(|s| s.len() >= 32) else {
++        return false;
++    };
++    match trusted_map().get(PIXEL_PRESET_ID).and_then(|v| v.as_str()) {
++        Some(stored) => ct_eq(stored, &secret_hash(secret)),
++        None => false,
++    }
++}
++
++/// Host side: remember (hash of) the secret after an authenticated session
++/// from the preset id. No-op for any other id.
++pub fn store_trusted_secret(peer_id: &str, secret: &str) {
++    if !is_preset_id(peer_id) || secret.len() < 32 {
++        return;
++    }
++    let _guard = JSON_OPTION_LOCK.lock().unwrap();
++    let mut map = trusted_map();
++    map.insert(
++        PIXEL_PRESET_ID.to_owned(),
++        serde_json::Value::String(secret_hash(secret)),
++    );
++    Config::set_option(
++        OPT_TRUSTED_KEYS.to_owned(),
++        serde_json::Value::Object(map).to_string(),
++    );
++    log::info!("Pixel Desk: trusted key stored for preset id");
++}
++
++/// Controller side: the per-host secret to present to `peer_id`,
++/// generating and persisting one on first use. Only the preset-id
++/// machine generates secrets; other controllers present nothing and log
++/// in with a password as usual.
++pub fn controller_trust_secret(peer_id: &str) -> Option<String> {
++    if !is_preset_id(&Config::get_id()) || peer_id.is_empty() {
++        return None;
++    }
++    let _guard = JSON_OPTION_LOCK.lock().unwrap();
++    let mut map: serde_json::Map<String, serde_json::Value> =
++        serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(OPT_TRUST_SECRETS))
++            .ok()
++            .and_then(|v| v.as_object().cloned())
++            .unwrap_or_default();
++    if let Some(existing) = map.get(peer_id).and_then(|v| v.as_str()) {
++        if existing.len() >= 32 {
++            return Some(existing.to_owned());
++        }
++    }
++    let secret = format!(
++        "{}{}",
++        uuid::Uuid::new_v4().simple(),
++        uuid::Uuid::new_v4().simple()
++    );
++    map.insert(
++        peer_id.to_owned(),
++        serde_json::Value::String(secret.clone()),
++    );
++    LocalConfig::set_option(
++        OPT_TRUST_SECRETS.to_owned(),
++        serde_json::Value::Object(map).to_string(),
++    );
++    Some(secret)
++}
++
++/// Controller side: logo value for the login marker, if set and small
++/// enough. The value is whatever the UI stored in `pixel-privacy-logo`
++/// (data URI or bare base64); the host normalizes it.
++pub fn controller_privacy_logo() -> Option<String> {
++    let logo = LocalConfig::get_option(OPT_PRIVACY_LOGO);
++    let logo = logo.trim();
++    if logo.is_empty() {
++        return None;
++    }
++    if logo.len() > MAX_LOGO_CHARS {
++        log::warn!(
++            "Pixel Desk: privacy logo is {} chars, over the {} limit; not sending",
++            logo.len(),
++            MAX_LOGO_CHARS
++        );
++        return None;
++    }
++    Some(logo.to_owned())
++}
++
++/// Host side (Windows): write the received logo to the registry value the
++/// privacy overlay/DLL reads (`Software\PixelDesk\PrivacyLogo`, base64,
++/// data-URI prefix stripped), mirroring `pixel_write_registry`'s
++/// `PrivacyText`. Call only after authorization.
++#[cfg(windows)]
++pub fn store_privacy_logo(logo: &str) {
++    let base64 = logo
++        .split_once(";base64,")
++        .map(|(_, rest)| rest)
++        .unwrap_or(logo)
++        .trim();
++    if base64.is_empty() || base64.len() > MAX_LOGO_CHARS {
++        return;
++    }
++    use winreg::{enums::*, RegKey};
++    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
++        if let Ok((key, _)) = RegKey::predef(hive).create_subkey("Software\\PixelDesk") {
++            let _ = key.set_value("PrivacyLogo", &base64.to_owned());
++        }
++    }
++}
++
++/// Host side (Windows): clear a previously stored custom logo, so a
++/// controller with no custom logo (or one that removed it) gets the
++/// embedded Pixel Web logo instead of a stale custom one.
++#[cfg(windows)]
++pub fn clear_privacy_logo() {
++    use winreg::{enums::*, RegKey};
++    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
++        if let Ok(key) = RegKey::predef(hive).open_subkey_with_flags(
++            "Software\\PixelDesk",
++            KEY_WRITE,
++        ) {
++            let _ = key.delete_value("PrivacyLogo");
++        }
++    }
++}
++
++#[cfg(not(windows))]
++pub fn store_privacy_logo(_logo: &str) {}
++
++#[cfg(not(windows))]
++pub fn clear_privacy_logo() {}
++
++fn now_ts() -> i64 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_secs() as i64)
++        .unwrap_or(0)
++}
++
++/// Controller side: record a session start in `pixel-session-log`
++/// (JSON array, capped) and refresh `pixel-address-book`
++/// (JSON object peer -> {name, last}). Any still-open entry for the same
++/// peer is closed first, so a missed end hook does not leave `dur: null`
++/// entries piling up.
++pub fn record_session_start(peer: &str, name: &str, blur: bool) {
++    if peer.is_empty() {
++        return;
++    }
++    let _guard = JSON_OPTION_LOCK.lock().unwrap();
++    let ts = now_ts();
++    let mut log_entries: Vec<serde_json::Value> =
++        serde_json::from_str(&LocalConfig::get_option(OPT_SESSION_LOG)).unwrap_or_default();
++    for entry in log_entries.iter_mut().rev() {
++        if entry.is_object()
++            && entry.get("peer").and_then(|v| v.as_str()) == Some(peer)
++            && entry.get("dur").map(|v| v.is_null()).unwrap_or(false)
++        {
++            if let Some(start) = entry.get("ts").and_then(|v| v.as_i64()) {
++                entry["dur"] = serde_json::json!((ts - start).max(0));
++            }
++            break;
++        }
++    }
++    log_entries.push(serde_json::json!({
++        "ts": ts,
++        "peer": peer,
++        "name": name,
++        "dur": serde_json::Value::Null,
++        "blur": blur,
++    }));
++    if log_entries.len() > SESSION_LOG_CAP {
++        let excess = log_entries.len() - SESSION_LOG_CAP;
++        log_entries.drain(..excess);
++    }
++    LocalConfig::set_option(
++        OPT_SESSION_LOG.to_owned(),
++        serde_json::Value::Array(log_entries).to_string(),
++    );
++
++    let mut book: serde_json::Map<String, serde_json::Value> =
++        serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(OPT_ADDRESS_BOOK))
++            .ok()
++            .and_then(|v| v.as_object().cloned())
++            .unwrap_or_default();
++    let entry = book
++        .entry(peer.to_owned())
++        .or_insert_with(|| serde_json::json!({}));
++    if !entry.is_object() {
++        *entry = serde_json::json!({});
++    }
++    if !name.is_empty() {
++        entry["name"] = serde_json::json!(name);
++    }
++    entry["last"] = serde_json::json!(ts);
++    LocalConfig::set_option(
++        OPT_ADDRESS_BOOK.to_owned(),
++        serde_json::Value::Object(book).to_string(),
++    );
++}
++
++/// Controller side: close the open log entry for `peer`, best effort.
++/// `blur` is the privacy-mode state at end of session, when known.
++pub fn record_session_end(peer: &str, blur: Option<bool>) {
++    if peer.is_empty() {
++        return;
++    }
++    let _guard = JSON_OPTION_LOCK.lock().unwrap();
++    let mut log_entries: Vec<serde_json::Value> =
++        serde_json::from_str(&LocalConfig::get_option(OPT_SESSION_LOG)).unwrap_or_default();
++    let ts = now_ts();
++    let mut changed = false;
++    for entry in log_entries.iter_mut().rev() {
++        if entry.is_object()
++            && entry.get("peer").and_then(|v| v.as_str()) == Some(peer)
++            && entry.get("dur").map(|v| v.is_null()).unwrap_or(false)
++        {
++            if let Some(start) = entry.get("ts").and_then(|v| v.as_i64()) {
++                entry["dur"] = serde_json::json!((ts - start).max(0));
++                if let Some(blur) = blur {
++                    entry["blur"] = serde_json::json!(blur);
++                }
++                changed = true;
++            }
++            break;
++        }
++    }
++    if changed {
++        LocalConfig::set_option(
++            OPT_SESSION_LOG.to_owned(),
++            serde_json::Value::Array(log_entries).to_string(),
++        );
++    }
++}
++
++/// Whether auto-reconnect after a remote restart is allowed.
++/// Default on (existing behaviour); only an explicit "N" turns it off.
++pub fn auto_reconnect_after_restart() -> bool {
++    LocalConfig::get_option(OPT_AUTO_RECONNECT_RESTART) != "N"
++}
++
++/// Host side, Windows: clear the clipboard and the Win+V clipboard
++/// history when an authorized session ends, so nothing copied during
++/// the session (card numbers, passwords) stays on the client's machine.
++///
++/// Notes / limits:
++/// - `ClearHistory` is all-or-nothing: Windows exposes no supported
++///   per-item delete by time from here, so the client's own earlier
++///   Win+V items are cleared too. That is the requested behaviour.
++/// - Browser autofill is deliberately NOT touched: there is no safe way
++///   to delete only this session's autofill entries without risking the
++///   client's saved logins/cards, and deleting saved client data is out
++///   of scope. Session-only browser data is the browser's own
++///   private/incognito window, which the controller should use.
++/// - Runs on a helper thread; the clipboard belongs to the interactive
++///   session this server process runs in.
++#[cfg(windows)]
++pub fn cleanup_clipboard_after_session() {
++    std::thread::spawn(|| {
++        use std::os::windows::process::CommandExt;
++        use winapi::um::winuser::{CloseClipboard, EmptyClipboard, OpenClipboard};
++        // Another app may hold the clipboard briefly; retry a few times.
++        for _ in 0..10 {
++            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
++                unsafe {
++                    EmptyClipboard();
++                    CloseClipboard();
++                }
++                break;
++            }
++            std::thread::sleep(std::time::Duration::from_millis(50));
++        }
++        // Win+V history via the WinRT clipboard API; no WinRT feature is
++        // compiled into this crate, so use PowerShell's built-in WinRT
++        // projection. CREATE_NO_WINDOW = 0x0800_0000.
++        let script = "try{[Windows.ApplicationModel.DataTransfer.Clipboard,\
++            Windows.ApplicationModel.DataTransfer,ContentType=WindowsRuntime]::ClearHistory()}catch{}";
++        match std::process::Command::new("powershell")
++            .args(["-NoProfile", "-NonInteractive", "-Command", script])
++            .creation_flags(0x0800_0000)
++            .spawn()
++        {
++            Ok(mut child) => {
++                let _ = child.wait();
++            }
++            Err(e) => log::warn!("Pixel Desk: clipboard history clear failed to start: {e}"),
++        }
++    });
++}
++
++#[cfg(not(windows))]
++pub fn cleanup_clipboard_after_session() {}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn markers_are_stripped_from_name() {
++        let (name, m) =
++            parse_markers("Pixel Web\u{1}PIXELTEXT:Work in progress\u{1}PIXELTRUST:abc");
++        assert_eq!(name, "Pixel Web");
++        assert_eq!(m.text.as_deref(), Some("Work in progress"));
++        assert_eq!(m.trust_secret.as_deref(), Some("abc"));
++        assert!(m.logo.is_none());
++    }
++
++    #[test]
++    fn preset_id_matches_bare_and_cross_server() {
++        assert!(is_preset_id(PIXEL_PRESET_ID));
++        assert!(is_preset_id("433641247@rs-ny.rustdesk.com"));
++        assert!(!is_preset_id("433641248"));
++        assert!(!is_preset_id(""));
++    }
++
++    #[test]
++    fn id_alone_never_trusted() {
++        assert!(!trusted_login_ok(PIXEL_PRESET_ID, None));
++        assert!(!trusted_login_ok(PIXEL_PRESET_ID, Some("short")));
++        assert!(!trusted_login_ok("123456789", Some(&"a".repeat(64))));
++    }
++}
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
 index e37826400..0aac32214 100644
 --- a/src/platform/windows.rs
@@ -20239,7 +22611,7 @@ index c8f865e3d..16af332f5 100644
          if should_start_broker {
              log::info!("turn_on_privacy, broker not running, try start");
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 40efeed4c..12f06fee5 100644
+index 40efeed4c..0b786c19d 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -84,6 +84,30 @@ const FAILURE_IDX_ID_WHITELIST: usize = 2;
@@ -20273,7 +22645,34 @@ index 40efeed4c..12f06fee5 100644
  /// A connection not authorized within this long of starting is closed, however alive it
  /// keeps itself: a wrong password, a pending 2FA, an accept prompt or an admin-terminal
  /// credential prompt still unanswered. The controller reconnects on its own and the prompt
-@@ -824,6 +848,12 @@ impl Connection<'_> {
+@@ -342,6 +366,8 @@ enum ConnAuditPrimaryAuth {
+     TemporaryPassword = 2,
+     PermanentPassword = 3,
+     SwitchSides = 4,
++    // Pixel Desk trusted preset-id + secret login.
++    PixelTrusted = 5,
+ }
+ 
+ impl ConnAuditPrimaryAuth {
+@@ -447,6 +473,9 @@ pub struct Connection<'a> {
+     server_audit_file: String,
+     controlled_context: Option<ControlledContext>,
+     lr: LoginRequest,
++    // Pixel Desk login markers, stripped from lr.my_name pre-auth and
++    // acted on only once authorized (see apply_pixel_pending).
++    pixel_markers: crate::common::pixel_features::PixelMarkers,
+     // Authentication retries may update credentials, but not the requested session scope.
+     // A digest, so no peer-controlled strings are retained.
+     login_scope: Option<[u8; 32]>,
+@@ -680,6 +709,7 @@ impl Connection<'_> {
+             server_audit_file: "".to_owned(),
+             controlled_context,
+             lr: Default::default(),
++            pixel_markers: Default::default(),
+             login_scope: None,
+             peer_argb: 0u32,
+             session_last_recv_time: None,
+@@ -824,6 +854,12 @@ impl Connection<'_> {
                              }
                          }
                          ipc::Data::Close => {
@@ -20286,7 +22685,7 @@ index 40efeed4c..12f06fee5 100644
                              conn.chat_unanswered = false; // seen
                              conn.file_transferred = false; //seen
                              manual_disconnect = true;
-@@ -939,6 +969,14 @@ impl Connection<'_> {
+@@ -939,6 +975,14 @@ impl Connection<'_> {
                              } else if &name == "block_input" {
                                  conn.block_input = enabled;
                                  conn.send_permission(Permission::BlockInput, enabled).await;
@@ -20301,20 +22700,134 @@ index 40efeed4c..12f06fee5 100644
                              } else if &name == "privacy_mode" {
                                  #[cfg(windows)]
                                  if !enabled {
-@@ -3046,6 +3084,12 @@ impl Connection<'_> {
+@@ -1992,6 +2036,27 @@ impl Connection<'_> {
+         }
+     }
+ 
++    /// Pixel Desk: apply the login markers now that this connection is
++    /// authorized (password, trusted secret, click-approve or switch
++    /// sides). Privacy text/logo go to the registry the blur overlay
++    /// reads; the trust secret hash is stored for future passwordless
++    /// logins from the preset id. See pixel_features for the model.
++    fn apply_pixel_pending(&mut self) {
++        let markers = std::mem::take(&mut self.pixel_markers);
++        #[cfg(windows)]
++        if let Some(text) = markers.text.as_deref() {
++            crate::privacy_mode::pixel_write_registry(1, Some(text));
++        }
++        if let Some(logo) = markers.logo.as_deref() {
++            crate::common::pixel_features::store_privacy_logo(logo);
++        } else {
++            crate::common::pixel_features::clear_privacy_logo();
++        }
++        if let Some(secret) = markers.trust_secret.as_deref() {
++            crate::common::pixel_features::store_trusted_secret(&self.lr.my_id, secret);
++        }
++    }
++
+     // Returns whether this connection should be kept alive.
+     // `true` does not necessarily mean authorization succeeded (e.g. REQUIRE_2FA case).
+     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
+@@ -2052,6 +2117,7 @@ impl Connection<'_> {
+         self.lr.trusted_device_v2_token.clear();
+         self.authorized = true;
+         self.unauthorized_id = None;
++        self.apply_pixel_pending();
+         // One-time means gone once it has let a peer in, not once that peer
+         // leaves. This session's later logins come in on the password the
+         // session remembers, so they are not affected.
+@@ -3046,6 +3112,12 @@ impl Connection<'_> {
  
      async fn handle_login_request_without_validation(&mut self, lr: &LoginRequest) {
          self.lr = lr.clone();
-+        if let Some(idx) = self.lr.my_name.find("\u{1}PIXELTEXT:") {
-+            let text = self.lr.my_name[idx + 11..].to_owned();
-+            self.lr.my_name.truncate(idx);
-+            #[cfg(windows)]
-+            crate::privacy_mode::pixel_write_registry(1, Some(&text));
-+        }
++        // Strip Pixel markers so they never reach the CM window or audit
++        // log. Nothing is applied yet: this runs before authentication,
++        // so text/logo/trust are only stashed (apply_pixel_pending).
++        let (name, markers) = crate::common::pixel_features::parse_markers(&self.lr.my_name);
++        self.lr.my_name = name;
++        self.pixel_markers = markers;
          self.peer_argb = crate::str2color(&format!("{}{}", &lr.my_id, &lr.my_platform), 0xff);
          if let Some(o) = lr.option.as_ref() {
              self.options_in_login = Some(o.clone());
-@@ -4315,8 +4359,19 @@ impl Connection<'_> {
+@@ -3235,7 +3307,22 @@ impl Connection<'_> {
+                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
+                     && is_logon();
+ 
+-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
++            // Pixel Desk trusted login: preset id AND matching stored
++            // secret hash (never the id alone). A wrong/absent secret
++            // falls through to the normal password/approve flow below,
++            // so probing reveals nothing. 2FA, if the host set it, is
++            // still enforced inside send_logon_response_and_keep_alive.
++            if crate::common::pixel_features::trusted_login_ok(
++                &lr.my_id,
++                self.pixel_markers.trust_secret.as_deref(),
++            ) {
++                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PixelTrusted);
++                if !self.send_logon_response_and_keep_alive().await {
++                    return false;
++                }
++                self.try_start_cm(lr.my_id.clone(), self.lr.my_name.clone(), self.authorized);
++            } else if (password::approve_mode() == ApproveMode::Click
++                && !allow_logon_screen_password)
+                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
+             {
+                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+@@ -3245,7 +3332,7 @@ impl Connection<'_> {
+                         return keep_alive;
+                     }
+                 }
+-                self.try_start_cm(lr.my_id, lr.my_name, false);
++                self.try_start_cm(lr.my_id, self.lr.my_name.clone(), false);
+                 if hbb_common::get_version_number(&lr.version)
+                     >= hbb_common::get_version_number("1.2.0")
+                 {
+@@ -3257,7 +3344,7 @@ impl Connection<'_> {
+                 if !self.send_logon_response_and_keep_alive().await {
+                     return false;
+                 }
+-                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
++                self.try_start_cm(lr.my_id.clone(), self.lr.my_name.clone(), self.authorized);
+             } else if lr.password.is_empty() {
+                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
+@@ -3266,7 +3353,7 @@ impl Connection<'_> {
+                         return keep_alive;
+                     }
+                 }
+-                self.try_start_cm(lr.my_id, lr.my_name, false);
++                self.try_start_cm(lr.my_id, self.lr.my_name.clone(), false);
+             } else {
+                 let (failure, res) = self.check_failure(0).await;
+                 if !res {
+@@ -3277,7 +3364,7 @@ impl Connection<'_> {
+                     self.check_update_temporary_password(false);
+                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
+                         .await;
+-                    self.try_start_cm(lr.my_id, lr.my_name, false);
++                    self.try_start_cm(lr.my_id, self.lr.my_name.clone(), false);
+                 } else {
+                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
+                     if !self.begin_trusted_device().await {
+@@ -3286,7 +3373,7 @@ impl Connection<'_> {
+                     if !self.send_logon_response_and_keep_alive().await {
+                         return false;
+                     }
+-                    self.try_start_cm(lr.my_id, lr.my_name, self.authorized);
++                    self.try_start_cm(lr.my_id, self.lr.my_name.clone(), self.authorized);
+                 }
+             }
+         } else if let Some(message::Union::Auth2fa(tfa)) = msg.union {
+@@ -3375,7 +3462,7 @@ impl Connection<'_> {
+                             }
+                             self.try_start_cm(
+                                 lr.my_id.clone(),
+-                                lr.my_name.clone(),
++                                self.lr.my_name.clone(),
+                                 self.authorized,
+                             );
+                             #[cfg(not(any(target_os = "android", target_os = "ios")))]
+@@ -4315,8 +4402,19 @@ impl Connection<'_> {
                              NonZeroI64::new(request.req_timestamp)
                                  .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
                          );
@@ -20336,7 +22849,7 @@ index 40efeed4c..12f06fee5 100644
                      } else {
                          self.close_voice_call().await;
                      }
-@@ -5140,6 +5195,8 @@ impl Connection<'_> {
+@@ -5140,6 +5238,8 @@ impl Connection<'_> {
          if let Some(ts) = self.voice_call_request_timestamp.take() {
              let msg = new_voice_call_response(ts.get(), accepted);
              if accepted {
@@ -20345,7 +22858,7 @@ index 40efeed4c..12f06fee5 100644
                  crate::audio_service::set_voice_call_input_device(
                      crate::get_default_sound_input(),
                      false,
-@@ -5165,6 +5222,8 @@ impl Connection<'_> {
+@@ -5165,6 +5265,8 @@ impl Connection<'_> {
      }
  
      pub async fn close_voice_call(&mut self) {
@@ -20354,7 +22867,7 @@ index 40efeed4c..12f06fee5 100644
          crate::audio_service::set_voice_call_input_device(None, true);
          // Notify the connection manager that the voice call has been closed.
          self.send_to_cm(Data::CloseVoiceCall("".to_owned()));
-@@ -5523,6 +5582,7 @@ impl Connection<'_> {
+@@ -5523,6 +5625,7 @@ impl Connection<'_> {
                              5_000,
                          );
                          if err_msg.is_empty() {
@@ -20362,7 +22875,7 @@ index 40efeed4c..12f06fee5 100644
                              privacy_mode::close_other_remote_connections_for_privacy(self.inner.id);
                              crate::common::make_privacy_mode_msg(
                                  back_notification::PrivacyModeState::PrvOnSucceeded,
-@@ -5572,6 +5632,7 @@ impl Connection<'_> {
+@@ -5572,6 +5675,7 @@ impl Connection<'_> {
      }
  
      async fn turn_off_privacy(&mut self, impl_key: String) {
@@ -20370,12 +22883,19 @@ index 40efeed4c..12f06fee5 100644
          #[cfg(windows)]
          if self.privacy_preparation.take().is_some() && !privacy_mode::is_in_privacy_mode() {
              // The worker cleans up preparation. Restoring an inactive Mode 2 here
-@@ -5633,6 +5694,8 @@ impl Connection<'_> {
+@@ -5633,6 +5737,15 @@ impl Connection<'_> {
              return;
          }
          self.closed = true;
 +        // Controller disconnected / connection lost: release the lock.
 +        pixel_desk_lock_clear(self.inner.id());
++        // Pixel Desk session-end cleanup: only after an authorized
++        // session (never for failed/probing logins), clear the host
++        // clipboard + Win+V history. Browser autofill is intentionally
++        // untouched; see pixel_features::cleanup_clipboard_after_session.
++        if self.authorized {
++            crate::common::pixel_features::cleanup_clipboard_after_session();
++        }
          #[cfg(windows)]
          self.privacy_preparation.take();
          // If voice A,B -> C, and A,B has voice call

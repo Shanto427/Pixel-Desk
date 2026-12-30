@@ -114,11 +114,9 @@ class ShortcutModel {
         // Pixel Desk secure paste fallback (toolbar callback not built
         // yet): type the controller's clipboard text; never sync it to
         // the client's clipboard.
-        final data = await Clipboard.getData(Clipboard.kTextPlain);
-        final text = data?.text;
         final ffi = parent.target;
-        if (text != null && text.isNotEmpty && ffi != null && !ffi.closed) {
-          bind.sessionInputString(sessionId: ffi.sessionId, value: text);
+        if (ffi != null && !ffi.closed) {
+          await ffi.inputModel.securePasteFromClipboard(ffi);
         }
       } else {
         debugPrint('shortcut_triggered: no handler for $actionId');

@@ -597,6 +597,7 @@ abstract class BasePeerCard extends StatelessWidget {
       menuItems.add(_rdpAction(context, peer.id));
     }
     menuItems.add(MenuEntryDivider<String>());
+    menuItems.add(_wolAction(peer.id)); // Pixel Desk: Wake-on-LAN on all peer tiles
     menuItems.add(_requestApprovalAction(context));
     // menuItems.add(await _openNewConnInOptAction(peer.id));
     if (!isWeb) {
