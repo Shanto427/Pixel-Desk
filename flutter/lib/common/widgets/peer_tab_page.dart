@@ -12,6 +12,7 @@ import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/desktop/pages/pixel_sessions_page.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
@@ -69,6 +70,9 @@ class _PeerTabPageState extends State<PeerTabPage>
     ),
   ];
   RelativeRect? mobileTabContextMenuPos;
+  // Pixel Desk: 0 = stock peer tabs, 1 = Sessions, 2 = Clients.
+  // Shown as extra icons in the same icon row as the stock tabs.
+  int _pixelView = 0;
 
   final isOptVisiableFixed = isOptionFixed(kOptionPeerTabVisible);
 
@@ -122,10 +126,11 @@ class _PeerTabPageState extends State<PeerTabPage>
                     Expanded(
                         child: visibleContextMenuListener(
                             _createSwitchBar(context))),
-                    if (stateGlobal.isPortrait.isTrue)
-                      ..._portraitRightActions(context)
-                    else
-                      ..._landscapeRightActions(context)
+                    if (_pixelView == 0)
+                      if (stateGlobal.isPortrait.isTrue)
+                        ..._portraitRightActions(context)
+                      else
+                        ..._landscapeRightActions(context)
                   ],
                 )),
               ),
@@ -135,16 +140,40 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
+  Widget _pixelIcon(int view, IconData icon, String tooltip) {
+    final selected = _pixelView == view;
+    final color = selected
+        ? MyTheme.tabbar(context).selectedTextColor
+        : MyTheme.tabbar(context).unSelectedTextColor?.withOpacity(0.5);
+    return Tooltip(
+      preferBelow: false,
+      message: translate(tooltip),
+      child: InkWell(
+        child: Container(
+          decoration: selected
+              ? BoxDecoration(
+                  border: Border(
+                      bottom: BorderSide(width: 2, color: color!)))
+              : null,
+          child: Icon(icon, color: color).paddingSymmetric(horizontal: 4),
+        ).paddingSymmetric(horizontal: 4),
+        onTap: () => setState(() => _pixelView = view),
+      ),
+    );
+  }
+
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
     var counter = -1;
-    return ReorderableListView(
+    return Row(children: [
+      Flexible(
+          child: ReorderableListView(
         buildDefaultDragHandles: false,
         onReorder: model.reorder,
         scrollDirection: Axis.horizontal,
         physics: NeverScrollableScrollPhysics(),
         children: model.visibleEnabledOrderedIndexs.map((t) {
-          final selected = model.currentTab == t;
+          final selected = _pixelView == 0 && model.currentTab == t;
           final color = selected
               ? MyTheme.tabbar(context).selectedTextColor
               : MyTheme.tabbar(context).unSelectedTextColor
@@ -176,6 +205,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                       onTap: isOptionFixed(kOptionPeerTabIndex)
                           ? null
                           : () async {
+                              setState(() => _pixelView = 0);
                               await handleTabSelection(t);
                               await bind.setLocalFlutterOption(
                                   k: kOptionPeerTabIndex, v: t.toString());
@@ -183,10 +213,19 @@ class _PeerTabPageState extends State<PeerTabPage>
                       onHover: (value) => hover.value = value,
                     ),
                   )));
-        }).toList());
+        }).toList()),
+      _pixelIcon(1, Icons.history_rounded, 'Sessions'),
+      _pixelIcon(2, Icons.people_outline_rounded, 'Clients'),
+    ]);
   }
 
   Widget _createPeersView() {
+    if (_pixelView == 1) {
+      return Expanded(child: PixelSessionsView());
+    }
+    if (_pixelView == 2) {
+      return Expanded(child: PixelClientsView());
+    }
     final model = Provider.of<PeerTabModel>(context);
     Widget child;
     if (model.visibleEnabledOrderedIndexs.isEmpty) {

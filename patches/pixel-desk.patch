@@ -5348,6 +5348,116 @@ index c1e98839f..95ee2432a 100644
      menuItems.add(_requestApprovalAction(context));
      // menuItems.add(await _openNewConnInOptAction(peer.id));
      if (!isWeb) {
+diff --git a/flutter/lib/common/widgets/peer_tab_page.dart b/flutter/lib/common/widgets/peer_tab_page.dart
+index 2bda4b6bd..c31ab841e 100644
+--- a/flutter/lib/common/widgets/peer_tab_page.dart
++++ b/flutter/lib/common/widgets/peer_tab_page.dart
+@@ -12,6 +12,7 @@ import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
+ import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
+     as mod_menu;
+ import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
++import 'package:flutter_hbb/desktop/pages/pixel_sessions_page.dart';
+ import 'package:flutter_hbb/models/ab_model.dart';
+ import 'package:flutter_hbb/models/peer_model.dart';
+ 
+@@ -69,6 +70,9 @@ class _PeerTabPageState extends State<PeerTabPage>
+     ),
+   ];
+   RelativeRect? mobileTabContextMenuPos;
++  // Pixel Desk: 0 = stock peer tabs, 1 = Sessions, 2 = Clients.
++  // Shown as extra icons in the same icon row as the stock tabs.
++  int _pixelView = 0;
+ 
+   final isOptVisiableFixed = isOptionFixed(kOptionPeerTabVisible);
+ 
+@@ -122,10 +126,11 @@ class _PeerTabPageState extends State<PeerTabPage>
+                     Expanded(
+                         child: visibleContextMenuListener(
+                             _createSwitchBar(context))),
+-                    if (stateGlobal.isPortrait.isTrue)
+-                      ..._portraitRightActions(context)
+-                    else
+-                      ..._landscapeRightActions(context)
++                    if (_pixelView == 0)
++                      if (stateGlobal.isPortrait.isTrue)
++                        ..._portraitRightActions(context)
++                      else
++                        ..._landscapeRightActions(context)
+                   ],
+                 )),
+               ),
+@@ -135,16 +140,40 @@ class _PeerTabPageState extends State<PeerTabPage>
+     );
+   }
+ 
++  Widget _pixelIcon(int view, IconData icon, String tooltip) {
++    final selected = _pixelView == view;
++    final color = selected
++        ? MyTheme.tabbar(context).selectedTextColor
++        : MyTheme.tabbar(context).unSelectedTextColor?.withOpacity(0.5);
++    return Tooltip(
++      preferBelow: false,
++      message: translate(tooltip),
++      child: InkWell(
++        child: Container(
++          decoration: selected
++              ? BoxDecoration(
++                  border: Border(
++                      bottom: BorderSide(width: 2, color: color!)))
++              : null,
++          child: Icon(icon, color: color).paddingSymmetric(horizontal: 4),
++        ).paddingSymmetric(horizontal: 4),
++        onTap: () => setState(() => _pixelView = view),
++      ),
++    );
++  }
++
+   Widget _createSwitchBar(BuildContext context) {
+     final model = Provider.of<PeerTabModel>(context);
+     var counter = -1;
+-    return ReorderableListView(
++    return Row(children: [
++      Flexible(
++          child: ReorderableListView(
+         buildDefaultDragHandles: false,
+         onReorder: model.reorder,
+         scrollDirection: Axis.horizontal,
+         physics: NeverScrollableScrollPhysics(),
+         children: model.visibleEnabledOrderedIndexs.map((t) {
+-          final selected = model.currentTab == t;
++          final selected = _pixelView == 0 && model.currentTab == t;
+           final color = selected
+               ? MyTheme.tabbar(context).selectedTextColor
+               : MyTheme.tabbar(context).unSelectedTextColor
+@@ -176,6 +205,7 @@ class _PeerTabPageState extends State<PeerTabPage>
+                       onTap: isOptionFixed(kOptionPeerTabIndex)
+                           ? null
+                           : () async {
++                              setState(() => _pixelView = 0);
+                               await handleTabSelection(t);
+                               await bind.setLocalFlutterOption(
+                                   k: kOptionPeerTabIndex, v: t.toString());
+@@ -183,10 +213,19 @@ class _PeerTabPageState extends State<PeerTabPage>
+                       onHover: (value) => hover.value = value,
+                     ),
+                   )));
+-        }).toList());
++        }).toList()),
++      _pixelIcon(1, Icons.history_rounded, 'Sessions'),
++      _pixelIcon(2, Icons.people_outline_rounded, 'Clients'),
++    ]);
+   }
+ 
+   Widget _createPeersView() {
++    if (_pixelView == 1) {
++      return Expanded(child: PixelSessionsView());
++    }
++    if (_pixelView == 2) {
++      return Expanded(child: PixelClientsView());
++    }
+     final model = Provider.of<PeerTabModel>(context);
+     Widget child;
+     if (model.visibleEnabledOrderedIndexs.isEmpty) {
 diff --git a/flutter/lib/common/widgets/toolbar.dart b/flutter/lib/common/widgets/toolbar.dart
 index 06f2b8a70..9a41e23d1 100644
 --- a/flutter/lib/common/widgets/toolbar.dart
@@ -5692,7 +5802,7 @@ index d5facfa15..a5765ed41 100644
                  ),
                  const SizedBox(width: 8),
 diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-index e7029baa5..39575edc3 100644
+index e7029baa5..fd7a35eeb 100644
 --- a/flutter/lib/desktop/pages/desktop_home_page.dart
 +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
 @@ -5,6 +5,8 @@ import 'dart:convert';
@@ -5704,15 +5814,7 @@ index e7029baa5..39575edc3 100644
  import 'package:flutter_hbb/common.dart';
  import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
  import 'package:flutter_hbb/common/widgets/custom_password.dart';
-@@ -12,6 +14,7 @@ import 'package:flutter_hbb/consts.dart';
- import 'package:flutter_hbb/desktop/pages/connection_page.dart';
- import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
- import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
-+import 'package:flutter_hbb/desktop/pages/pixel_sessions_page.dart';
- import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
- import 'package:flutter_hbb/mcp/mcp_manager.dart';
- import 'package:flutter_hbb/models/platform_model.dart';
-@@ -33,7 +36,7 @@ class DesktopHomePage extends StatefulWidget {
+@@ -33,7 +35,7 @@ class DesktopHomePage extends StatefulWidget {
    State<DesktopHomePage> createState() => _DesktopHomePageState();
  }
  
@@ -5721,17 +5823,15 @@ index e7029baa5..39575edc3 100644
  
  class _DesktopHomePageState extends State<DesktopHomePage>
      with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
-@@ -56,6 +59,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -56,6 +58,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
  
    final GlobalKey _childKey = GlobalKey();
  
-+  // Pixel Desk right-pane tab: 0 = Connect, 1 = Sessions, 2 = Clients.
-+  int _pixelTab = 0;
 +
    @override
    Widget build(BuildContext context) {
      super.build(context);
-@@ -81,18 +87,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -81,18 +84,19 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      final isOutgoingOnly = bind.isOutgoingOnly();
      final children = <Widget>[
        if (!isOutgoingOnly) buildPresetPasswordWarning(),
@@ -5755,11 +5855,10 @@ index e7029baa5..39575edc3 100644
        if (!isOutgoingOnly) buildPasswordBoard(context),
 +      if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
 +      buildProfileButton(context),
-+      buildCheckUpdateButton(context),
        FutureBuilder<Widget>(
          future: Future.value(
              Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
-@@ -130,7 +138,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -130,7 +134,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      return ChangeNotifierProvider.value(
        value: gFFI.serverModel,
        child: Container(
@@ -5768,72 +5867,18 @@ index e7029baa5..39575edc3 100644
          color: Theme.of(context).colorScheme.background,
          child: Stack(
            children: [
-@@ -180,9 +188,80 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -180,12 +184,30 @@ class _DesktopHomePageState extends State<DesktopHomePage>
    }
  
    buildRightPane(BuildContext context) {
-+    // Pixel Desk: Connect / Sessions / Clients tabs. IndexedStack keeps
-+    // ConnectionPage alive (typed ID, listeners) while another tab is shown.
-+    Widget tabButton(int index, String label, IconData icon) {
-+      final selected = _pixelTab == index;
-+      return Expanded(
-+        child: Padding(
-+          padding: EdgeInsets.only(left: index == 0 ? 0 : 8),
-+          child: SizedBox(
-+            height: 36,
-+            child: OutlinedButton.icon(
-+              style: OutlinedButton.styleFrom(
-+                foregroundColor: selected ? Colors.white : MyTheme.accent,
-+                backgroundColor: selected ? MyTheme.accent : null,
-+                side: const BorderSide(color: MyTheme.accent),
-+                shape: RoundedRectangleBorder(
-+                    borderRadius: BorderRadius.circular(8)),
-+                padding: const EdgeInsets.symmetric(horizontal: 8),
-+              ),
-+              icon: Icon(icon, size: 16),
-+              label: FittedBox(
-+                  fit: BoxFit.scaleDown,
-+                  child: Text(translate(label),
-+                      maxLines: 1, softWrap: false)),
-+              onPressed: () => setState(() => _pixelTab = index),
-+            ),
-+          ),
-+        ),
-+      );
-+    }
-+
++    // Original layout. Sessions/Clients live as icons in the peer tab
++    // icon row inside ConnectionPage (see peer_tab_page.dart).
      return Container(
        color: Theme.of(context).scaffoldBackgroundColor,
--      child: ConnectionPage(),
-+      child: Column(
-+        children: [
-+          Padding(
-+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-+            child: Row(
-+              children: [
-+                tabButton(0, 'Connect', Icons.link_rounded),
-+                tabButton(1, 'Sessions', Icons.history_rounded),
-+                tabButton(2, 'Clients', Icons.people_outline_rounded),
-+              ],
-+            ),
-+          ),
-+          Expanded(
-+            child: IndexedStack(
-+              index: _pixelTab,
-+              // Not const: Sessions/Clients reload their option data in
-+              // didUpdateWidget when the tab (and this page) rebuilds.
-+              children: [
-+                ConnectionPage(),
-+                PixelSessionsView(),
-+                PixelClientsView(),
-+              ],
-+            ),
-+          ),
-+        ],
-+      ),
-+    );
-+  }
-+
+       child: ConnectionPage(),
+     );
+   }
+ 
 +  // Pixel Desk: small copy icon beside the ID / password line.
 +  Widget _smallCopyButton(String Function() getText, String tooltip) {
 +    return IconButton(
@@ -5847,10 +5892,13 @@ index e7029baa5..39575edc3 100644
 +        Clipboard.setData(ClipboardData(text: getText()));
 +        showToast(translate('Copied'));
 +      },
-     );
-   }
- 
-@@ -196,8 +275,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
++    );
++  }
++
+   buildIDBoard(BuildContext context) {
+     final model = gFFI.serverModel;
+     return Container(
+@@ -196,8 +218,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -5863,7 +5911,7 @@ index e7029baa5..39575edc3 100644
            ).marginOnly(top: 5),
            Expanded(
              child: Padding(
-@@ -226,23 +307,33 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -226,23 +250,33 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                      ),
                    ),
                    Flexible(
@@ -5913,7 +5961,7 @@ index e7029baa5..39575edc3 100644
                      ),
                    )
                  ],
-@@ -302,9 +393,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -302,9 +336,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          textBaseline: TextBaseline.alphabetic,
          children: [
            Container(
@@ -5927,7 +5975,7 @@ index e7029baa5..39575edc3 100644
            ),
            Expanded(
              child: Padding(
-@@ -337,10 +430,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -337,10 +373,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                contentPadding:
                                    EdgeInsets.only(top: 14, bottom: 10),
                              ),
@@ -5942,7 +5990,7 @@ index e7029baa5..39575edc3 100644
                        if (showOneTime)
                          AnimatedRotationWidget(
                            onPressed: () => bind.mainUpdateTemporaryPassword(),
-@@ -387,6 +483,458 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -387,6 +426,458 @@ class _DesktopHomePageState extends State<DesktopHomePage>
      );
    }
  
@@ -5984,22 +6032,9 @@ index e7029baa5..39575edc3 100644
 +    );
 +  }
 +
-+  // Pixel Desk: update check against GitHub releases. Runs once silently
-+  // at startup (only notifies when an update exists) and manually from
-+  // this button. Downloading and launching the installer always require
-+  // an explicit user click; nothing auto-installs.
-+  buildCheckUpdateButton(BuildContext context) {
-+    return Padding(
-+      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
-+      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
-+        style: OutlinedButton.styleFrom(alignment: Alignment.center),
-+        icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-+        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('Check update'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
-+        onPressed: () => _checkForUpdate(context),
-+      )),
-+    );
-+  }
-+
++  // Pixel Desk: automatic update check against GitHub releases.
++  // No manual button: checks silently at startup and periodically;
++  // a dialog appears only when an update is available.
 +  static bool _pixelUpdateChecked = false;
 +
 +  bool _isNewerVersion(String latest, String current) {
@@ -6037,7 +6072,7 @@ index e7029baa5..39575edc3 100644
 +
 +  Future<void> _checkForUpdate(BuildContext context,
 +      {bool silent = false}) async {
-+    String title = translate('Check update');
++    String title = translate('Update');
 +    String message;
 +    String? releaseUrl;
 +    String? downloadUrl;
@@ -6271,8 +6306,11 @@ index e7029baa5..39575edc3 100644
 +        builder: (ctx, setDlgState) => AlertDialog(
 +          title: Text(translate('My Profile')),
 +          content: SizedBox(
-+            width: 360,
-+            child: SingleChildScrollView(
++            width: 380,
++            child: ConstrainedBox(
++              constraints: BoxConstraints(
++                  maxHeight: MediaQuery.of(ctx).size.height * 0.75),
++              child: SingleChildScrollView(
 +                child: Column(mainAxisSize: MainAxisSize.min, children: [
 +              if (logoData.startsWith('data:image/'))
 +                Padding(
@@ -6294,24 +6332,33 @@ index e7029baa5..39575edc3 100644
 +                  }
 +                },
 +              ),
-+              const SizedBox(height: 12),
-+              TextField(
-+                  controller: nameCtrl,
-+                  decoration:
-+                      InputDecoration(labelText: translate('Display Name'))),
-+              TextField(
-+                  controller: companyCtrl,
-+                  decoration:
-+                      InputDecoration(labelText: translate('Company'))),
-+              TextField(
-+                  controller: phoneCtrl,
-+                  decoration: InputDecoration(
-+                      labelText: translate('Phone / WhatsApp'))),
-+              TextField(
-+                  controller: privacyTextCtrl,
-+                  decoration: InputDecoration(
-+                      labelText: translate('Privacy status text'),
-+                      hintText: 'Work in progress')),
++              const SizedBox(height: 16),
++              // Label above each field (not floating) with clear spacing,
++              // so fields never overlap each other.
++              ...[
++                (nameCtrl, 'Display Name', null),
++                (companyCtrl, 'Company', null),
++                (phoneCtrl, 'Phone / WhatsApp', null),
++                (privacyTextCtrl, 'Privacy status text', 'Work in progress'),
++              ].expand((f) => [
++                    Align(
++                      alignment: Alignment.centerLeft,
++                      child: Text(translate(f.$2),
++                          style: Theme.of(ctx).textTheme.bodySmall),
++                    ),
++                    const SizedBox(height: 6),
++                    TextField(
++                      controller: f.$1,
++                      decoration: InputDecoration(
++                        hintText: f.$3,
++                        isDense: false,
++                        border: const OutlineInputBorder(),
++                        contentPadding: const EdgeInsets.symmetric(
++                            horizontal: 12, vertical: 14),
++                      ),
++                    ),
++                    const SizedBox(height: 14),
++                  ]),
 +              const SizedBox(height: 16),
 +              const Divider(height: 1),
 +              const SizedBox(height: 12),
@@ -6366,6 +6413,7 @@ index e7029baa5..39575edc3 100644
 +                style: Theme.of(ctx).textTheme.bodySmall,
 +              ),
 +            ])),
++            ),
 +          ),
 +          actions: [
 +            TextButton(
@@ -6401,7 +6449,7 @@ index e7029baa5..39575edc3 100644
    buildTip(BuildContext context) {
      final isOutgoingOnly = bind.isOutgoingOnly();
      return Padding(
-@@ -630,8 +1178,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -630,8 +1121,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                  begin: Alignment.centerLeft,
                  end: Alignment.centerRight,
                  colors: [
@@ -6412,7 +6460,7 @@ index e7029baa5..39575edc3 100644
                  ],
                )),
                padding: EdgeInsets.all(20),
-@@ -881,6 +1429,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+@@ -881,6 +1372,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
          _updateWindowSize();
        });
      }
@@ -6421,6 +6469,9 @@ index e7029baa5..39575edc3 100644
 +    if (!_pixelUpdateChecked) {
 +      _pixelUpdateChecked = true;
 +      WidgetsBinding.instance.addPostFrameCallback((_) {
++        if (mounted) _checkForUpdate(context, silent: true);
++      });
++      _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
 +        if (mounted) _checkForUpdate(context, silent: true);
 +      });
 +    }

@@ -14,7 +14,6 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
-import 'package:flutter_hbb/desktop/pages/pixel_sessions_page.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/mcp/mcp_manager.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -59,8 +58,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   final GlobalKey _childKey = GlobalKey();
 
-  // Pixel Desk right-pane tab: 0 = Connect, 1 = Sessions, 2 = Clients.
-  int _pixelTab = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -100,7 +97,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       if (!isOutgoingOnly) buildPasswordBoard(context),
       if (!isOutgoingOnly) buildCopyIdPasswordButton(context),
       buildProfileButton(context),
-      buildCheckUpdateButton(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -188,64 +184,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   buildRightPane(BuildContext context) {
-    // Pixel Desk: Connect / Sessions / Clients tabs. IndexedStack keeps
-    // ConnectionPage alive (typed ID, listeners) while another tab is shown.
-    Widget tabButton(int index, String label, IconData icon) {
-      final selected = _pixelTab == index;
-      return Expanded(
-        child: Padding(
-          padding: EdgeInsets.only(left: index == 0 ? 0 : 8),
-          child: SizedBox(
-            height: 36,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: selected ? Colors.white : MyTheme.accent,
-                backgroundColor: selected ? MyTheme.accent : null,
-                side: const BorderSide(color: MyTheme.accent),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              icon: Icon(icon, size: 16),
-              label: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(translate(label),
-                      maxLines: 1, softWrap: false)),
-              onPressed: () => setState(() => _pixelTab = index),
-            ),
-          ),
-        ),
-      );
-    }
-
+    // Original layout. Sessions/Clients live as icons in the peer tab
+    // icon row inside ConnectionPage (see peer_tab_page.dart).
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Row(
-              children: [
-                tabButton(0, 'Connect', Icons.link_rounded),
-                tabButton(1, 'Sessions', Icons.history_rounded),
-                tabButton(2, 'Clients', Icons.people_outline_rounded),
-              ],
-            ),
-          ),
-          Expanded(
-            child: IndexedStack(
-              index: _pixelTab,
-              // Not const: Sessions/Clients reload their option data in
-              // didUpdateWidget when the tab (and this page) rebuilds.
-              children: [
-                ConnectionPage(),
-                PixelSessionsView(),
-                PixelClientsView(),
-              ],
-            ),
-          ),
-        ],
-      ),
+      child: ConnectionPage(),
     );
   }
 
@@ -521,22 +464,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  // Pixel Desk: update check against GitHub releases. Runs once silently
-  // at startup (only notifies when an update exists) and manually from
-  // this button. Downloading and launching the installer always require
-  // an explicit user click; nothing auto-installs.
-  buildCheckUpdateButton(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 20.0, right: 16, top: 0, bottom: 8),
-      child: SizedBox(width: double.infinity, height: 40, child: OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(alignment: Alignment.center),
-        icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-        label: FittedBox(fit: BoxFit.scaleDown, child: Text(translate('Check update'), maxLines: 1, softWrap: false, style: const TextStyle(height: 1.0))),
-        onPressed: () => _checkForUpdate(context),
-      )),
-    );
-  }
-
+  // Pixel Desk: automatic update check against GitHub releases.
+  // No manual button: checks silently at startup and periodically;
+  // a dialog appears only when an update is available.
   static bool _pixelUpdateChecked = false;
 
   bool _isNewerVersion(String latest, String current) {
@@ -574,7 +504,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   Future<void> _checkForUpdate(BuildContext context,
       {bool silent = false}) async {
-    String title = translate('Check update');
+    String title = translate('Update');
     String message;
     String? releaseUrl;
     String? downloadUrl;
@@ -808,8 +738,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         builder: (ctx, setDlgState) => AlertDialog(
           title: Text(translate('My Profile')),
           content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
+            width: 380,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.75),
+              child: SingleChildScrollView(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (logoData.startsWith('data:image/'))
                 Padding(
@@ -831,24 +764,33 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   }
                 },
               ),
-              const SizedBox(height: 12),
-              TextField(
-                  controller: nameCtrl,
-                  decoration:
-                      InputDecoration(labelText: translate('Display Name'))),
-              TextField(
-                  controller: companyCtrl,
-                  decoration:
-                      InputDecoration(labelText: translate('Company'))),
-              TextField(
-                  controller: phoneCtrl,
-                  decoration: InputDecoration(
-                      labelText: translate('Phone / WhatsApp'))),
-              TextField(
-                  controller: privacyTextCtrl,
-                  decoration: InputDecoration(
-                      labelText: translate('Privacy status text'),
-                      hintText: 'Work in progress')),
+              const SizedBox(height: 16),
+              // Label above each field (not floating) with clear spacing,
+              // so fields never overlap each other.
+              ...[
+                (nameCtrl, 'Display Name', null),
+                (companyCtrl, 'Company', null),
+                (phoneCtrl, 'Phone / WhatsApp', null),
+                (privacyTextCtrl, 'Privacy status text', 'Work in progress'),
+              ].expand((f) => [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(translate(f.$2),
+                          style: Theme.of(ctx).textTheme.bodySmall),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: f.$1,
+                      decoration: InputDecoration(
+                        hintText: f.$3,
+                        isDense: false,
+                        border: const OutlineInputBorder(),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 14),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ]),
               const SizedBox(height: 16),
               const Divider(height: 1),
               const SizedBox(height: 12),
@@ -903,6 +845,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 style: Theme.of(ctx).textTheme.bodySmall,
               ),
             ])),
+            ),
           ),
           actions: [
             TextButton(
@@ -1434,6 +1377,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     if (!_pixelUpdateChecked) {
       _pixelUpdateChecked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkForUpdate(context, silent: true);
+      });
+      _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
         if (mounted) _checkForUpdate(context, silent: true);
       });
     }
