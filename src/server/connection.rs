@@ -108,6 +108,105 @@ fn pixel_desk_is_locked(conn_id: i32) -> bool {
     *PIXEL_DESK_LOCKED_CONN.lock().unwrap() == Some(conn_id)
 }
 
+fn pixel_desk_locked_conn() -> Option<i32> {
+    *PIXEL_DESK_LOCKED_CONN.lock().unwrap()
+}
+
+/// Pixel Desk session-end registry cleanup: delete the privacy status
+/// text/logo a controller set for this session so stale branding cannot
+/// leak into the next session. HKLM only, matching every Pixel Desk
+/// registry write/read (older HKCU fallback values are never read).
+/// Skipped while another connection holds the privacy lock,
+/// so ending one session cannot strip a live session's overlay text/logo.
+#[cfg(windows)]
+fn pixel_clear_privacy_registry(conn_id: i32) {
+    if let Some(owner) = pixel_desk_locked_conn() {
+        if owner != conn_id {
+            return;
+        }
+    }
+    use winreg::{enums::*, RegKey};
+    if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags("Software\\PixelDesk", KEY_SET_VALUE)
+    {
+        let _ = key.delete_value("PrivacyText");
+        let _ = key.delete_value("PrivacyLogo");
+    }
+}
+
+#[cfg(not(windows))]
+fn pixel_clear_privacy_registry(_conn_id: i32) {}
+
+/// Pixel Desk session-end clipboard cleanup (Windows): empty the
+/// clipboard, then clear the Win+V history, sequentially on one helper
+/// thread. Single-flight: overlapping session ends queue one rerun
+/// instead of interleaving, so a cleanup cannot race another cleanup
+/// (e.g. re-clearing after a new session already copied something is
+/// bounded to at most one queued rerun). PowerShell is invoked by
+/// absolute System32 path, never via PATH lookup, so a planted
+/// `powershell.exe` earlier in PATH cannot run as this process.
+/// Limits: Win+V ClearHistory is all-or-nothing (the client's own
+/// earlier items go too) and browser autofill is deliberately not
+/// touched (no safe per-session delete; use a private browser window).
+#[cfg(windows)]
+fn pixel_cleanup_clipboard_after_session() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static QUEUED: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        QUEUED.store(true, Ordering::SeqCst);
+        return;
+    }
+    std::thread::spawn(|| loop {
+        use std::os::windows::process::CommandExt;
+        use winapi::um::winuser::{CloseClipboard, EmptyClipboard, OpenClipboard};
+        for _ in 0..10 {
+            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                unsafe {
+                    EmptyClipboard();
+                    CloseClipboard();
+                }
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let system_root =
+            std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_owned());
+        let powershell = format!(
+            "{system_root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        );
+        let script = "try{[Windows.ApplicationModel.DataTransfer.Clipboard,\
+            Windows.ApplicationModel.DataTransfer,ContentType=WindowsRuntime]::ClearHistory()}catch{}";
+        match std::process::Command::new(&powershell)
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(0x0800_0000)
+            .spawn()
+        {
+            Ok(mut child) => {
+                let _ = child.wait();
+            }
+            Err(e) => {
+                log::warn!("Pixel Desk: clipboard history clear failed to start: {e}")
+            }
+        }
+        if !QUEUED.swap(false, Ordering::SeqCst) {
+            RUNNING.store(false, Ordering::SeqCst);
+            // A request that arrived between the QUEUED check and clearing
+            // RUNNING set QUEUED while RUNNING was still true; rerun once
+            // for it instead of dropping it.
+            if QUEUED.swap(false, Ordering::SeqCst)
+                && !RUNNING.swap(true, Ordering::SeqCst)
+            {
+                continue;
+            }
+            break;
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn pixel_cleanup_clipboard_after_session() {}
+
 /// A connection not authorized within this long of starting is closed, however alive it
 /// keeps itself: a wrong password, a pending 2FA, an accept prompt or an admin-terminal
 /// credential prompt still unanswered. The controller reconnects on its own and the prompt
@@ -438,6 +537,10 @@ pub struct Connection<'a> {
     recording: bool,
     block_input: bool,
     privacy_mode: bool,
+    // Pixel Desk: blur watchdog death already reported to this controller,
+    // so the 1s heartbeat poll warns once, not every second.
+    #[cfg(windows)]
+    pixel_privacy_dead_notified: bool,
     // Dropping the receiver cancels the pending activation.
     #[cfg(windows)]
     privacy_preparation: Option<(
@@ -685,6 +788,8 @@ impl Connection<'_> {
             recording: Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &control_permissions),
             block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
+            #[cfg(windows)]
+            pixel_privacy_dead_notified: false,
             #[cfg(windows)]
             privacy_preparation: None,
             control_permissions,
@@ -1323,6 +1428,38 @@ impl Connection<'_> {
                 _ = second_timer.tick() => {
                     #[cfg(windows)]
                     conn.portable_check();
+                    // Pixel Desk blur watchdog heartbeat: the host watchdog
+                    // re-verifies the overlay every ~1s. While it is alive,
+                    // ack to the controller every ~5s (permission pulse, the
+                    // existing channel that reaches the controller UI without
+                    // a dialog). If the overlay died, warn once and clear
+                    // the controller's reported privacy state, which blocks
+                    // secure paste there. The session lock and input hook
+                    // stay until the controller turns privacy off (which
+                    // recovers/restarts it) or disconnects.
+                    #[cfg(windows)]
+                    if let Some((owner, impl_key, seq, dead)) =
+                        privacy_mode::win_topmost_window::pixel_privacy_heartbeat()
+                    {
+                        if owner == conn.inner.id() {
+                            if dead {
+                                if !conn.pixel_privacy_dead_notified {
+                                    conn.pixel_privacy_dead_notified = true;
+                                    log::error!(
+                                        "Pixel Desk: blur overlay died for conn {}; notifying controller",
+                                        owner
+                                    );
+                                    conn.send(crate::common::make_privacy_mode_msg_with_details(
+                                        back_notification::PrivacyModeState::PrvOffUnknown,
+                                        "Blur overlay stopped on the client PC. The client screen may be visible. Secure paste is blocked until blur is turned on again.".to_owned(),
+                                        impl_key,
+                                    )).await;
+                                }
+                            } else if seq > 0 && seq % 5 == 0 {
+                                conn.send_permission(Permission::PrivacyMode, true).await;
+                            }
+                        }
+                    }
                     #[cfg(windows)]
                     if let Some((impl_key, _)) = conn.privacy_preparation.as_ref() {
                         let impl_key = impl_key.clone();
@@ -4254,8 +4391,46 @@ impl Connection<'_> {
                     Some(misc::Union::RestartRemoteDevice(_)) => {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         if self.restart {
+                            // Pixel Desk (Windows): never force-reboot
+                            // instantly. Use the Windows shutdown countdown
+                            // (30 s, shown by Windows itself) so the client
+                            // sees it coming, can save work / cancel with
+                            // `shutdown /a`, and apps with unsaved data get
+                            // their normal save prompt instead of being
+                            // killed. Absolute System32 path, no PATH lookup.
+                            #[cfg(windows)]
+                            {
+                                self.send_to_cm(ipc::Data::ChatMessage {
+                                    text: "Pixel Web will restart this PC in 30 seconds. \
+                                           Please save your work now. To cancel, press \
+                                           Win+R, type shutdown /a and press Enter."
+                                        .to_owned(),
+                                });
+                                let system_root = std::env::var("SystemRoot")
+                                    .unwrap_or_else(|_| "C:\\Windows".to_owned());
+                                let shutdown =
+                                    format!("{system_root}\\System32\\shutdown.exe");
+                                match std::process::Command::new(&shutdown)
+                                    .args([
+                                        "/r",
+                                        "/t",
+                                        "30",
+                                        "/c",
+                                        "Pixel Desk: restarting in 30 seconds. \
+                                         Save your work. Run shutdown /a to cancel.",
+                                    ])
+                                    .spawn()
+                                {
+                                    Ok(_) => log::info!(
+                                        "Restart by the peer (30s countdown)"
+                                    ),
+                                    Err(e) => {
+                                        log::error!("Failed to restart: {}", e)
+                                    }
+                                }
+                            }
                             // force_reboot, not work on linux vm and macos 14
-                            #[cfg(any(target_os = "linux", target_os = "windows"))]
+                            #[cfg(target_os = "linux")]
                             match system_shutdown::force_reboot() {
                                 Ok(_) => log::info!("Restart by the peer"),
                                 Err(e) => log::error!("Failed to restart: {}", e),
@@ -4404,12 +4579,21 @@ impl Connection<'_> {
                         );
                         if self.authorized
                             && self.audio_enabled()
+                            && self.conn_audit_primary_auth
+                                == ConnAuditPrimaryAuth::PixelTrusted
                             && crate::get_builtin_option(
                                 "pixel-desk-auto-accept-voice-call",
                             ) == "Y"
                         {
-                            // Pixel Desk: auto-accept so voice works during
-                            // blur/privacy mode (client input is blocked).
+                            // Pixel Desk: auto-accept ONLY for a trusted
+                            // (whitelisted secret) controller, so voice
+                            // works during blur/privacy mode (client input
+                            // is blocked) without letting any password /
+                            // click-approved session open the client's mic
+                            // unannounced. Everyone else gets the normal
+                            // incoming-call prompt in the CM window, which
+                            // also shows the in-call indicator + Stop
+                            // button once a call is live.
                             self.handle_voice_call(true).await;
                         } else {
                             // Notify the connection manager.
@@ -5619,6 +5803,36 @@ impl Connection<'_> {
             match turn_on_res {
                 Some(Ok(res)) => {
                     if res {
+                        // Pixel Desk: overlay impls (Blur 1/2, stock Mode 1)
+                        // are capture-visible so client screenshots show
+                        // blur/blackout; the controller stays clear only via
+                        // the magnifier capturer's overlay exclusion. Verify
+                        // that capturer can actually be created before acking
+                        // privacy on; fail closed (turn back off) if not.
+                        #[cfg(windows)]
+                        let err_msg = {
+                            let cur_impl = privacy_mode::get_cur_impl_key().unwrap_or_default();
+                            if matches!(
+                                cur_impl.as_str(),
+                                privacy_mode::PRIVACY_MODE_IMPL_WIN_BLUR
+                                    | privacy_mode::PRIVACY_MODE_IMPL_WIN_BLUR2
+                                    | privacy_mode::PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE
+                                    | privacy_mode::PRIVACY_MODE_IMPL_WIN_MAG
+                            ) {
+                                video_service::test_create_capturer(
+                                    self.inner.id,
+                                    self.display_idx,
+                                    5_000,
+                                )
+                            } else {
+                                privacy_mode::check_privacy_mode_err(
+                                    self.inner.id,
+                                    self.display_idx,
+                                    5_000,
+                                )
+                            }
+                        };
+                        #[cfg(not(windows))]
                         let err_msg = privacy_mode::check_privacy_mode_err(
                             self.inner.id,
                             self.display_idx,
@@ -5626,6 +5840,11 @@ impl Connection<'_> {
                         );
                         if err_msg.is_empty() {
                             pixel_desk_lock_set(self.inner.id);
+                            #[cfg(windows)]
+                            {
+                                privacy_mode::win_topmost_window::pixel_set_session_locked(true);
+                                self.pixel_privacy_dead_notified = false;
+                            }
                             privacy_mode::close_other_remote_connections_for_privacy(self.inner.id);
                             crate::common::make_privacy_mode_msg(
                                 back_notification::PrivacyModeState::PrvOnSucceeded,
@@ -5675,9 +5894,14 @@ impl Connection<'_> {
     }
 
     async fn turn_off_privacy(&mut self, impl_key: String) {
-        pixel_desk_lock_clear(self.inner.id);
+        // Pixel Desk: the session lock is cleared only once privacy mode
+        // is actually off (below), never before the turn-off attempt: a
+        // failed turn-off must not unlock the client while blur is still
+        // up. Emergency release remains controller disconnect / connection
+        // loss (on_close clears the lock unconditionally).
         #[cfg(windows)]
         if self.privacy_preparation.take().is_some() && !privacy_mode::is_in_privacy_mode() {
+            pixel_desk_lock_clear(self.inner.id);
             // The worker cleans up preparation. Restoring an inactive Mode 2 here
             // would unplug all virtual displays and race that cleanup.
             self.send(crate::common::make_privacy_mode_msg(
@@ -5695,7 +5919,16 @@ impl Connection<'_> {
                 impl_key,
             )
         } else {
-            Self::turn_off_privacy_to_msg(self.inner.id, impl_key)
+            let turn_off_res = privacy_mode::turn_off_privacy(self.inner.id, None);
+            if matches!(turn_off_res, Some(Ok(_))) {
+                pixel_desk_lock_clear(self.inner.id);
+                #[cfg(windows)]
+                {
+                    privacy_mode::win_topmost_window::pixel_set_session_locked(false);
+                    self.pixel_privacy_dead_notified = false;
+                }
+            }
+            Self::turn_off_privacy_result_to_msg(turn_off_res, impl_key)
         };
         self.send(msg_out).await;
     }
@@ -5739,12 +5972,18 @@ impl Connection<'_> {
         self.closed = true;
         // Controller disconnected / connection lost: release the lock.
         pixel_desk_lock_clear(self.inner.id());
+        #[cfg(windows)]
+        privacy_mode::win_topmost_window::pixel_set_session_locked(false);
         // Pixel Desk session-end cleanup: only after an authorized
         // session (never for failed/probing logins), clear the host
         // clipboard + Win+V history. Browser autofill is intentionally
         // untouched; see pixel_features::cleanup_clipboard_after_session.
         if self.authorized {
-            crate::common::pixel_features::cleanup_clipboard_after_session();
+            pixel_cleanup_clipboard_after_session();
+            // Clear this session's privacy text/logo so they cannot go
+            // stale into the next session (guarded against a live
+            // privacy session owned by another connection).
+            pixel_clear_privacy_registry(self.inner.id());
         }
         #[cfg(windows)]
         self.privacy_preparation.take();

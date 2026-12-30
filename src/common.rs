@@ -2539,13 +2539,11 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 
 /// Pixel Desk defaults, applied on every startup before any config is read.
 ///
-/// Branding and blur privacy mode are always on. The preset permanent
-/// password and the controller ID whitelist are strictly optional: they are
-/// only active when the build was compiled with the corresponding
-/// environment variables set (GitHub Actions secrets). Without them the app
-/// behaves like stock RustDesk — the client gives their ID and the one-time
-/// password shown in the app, and the controller connects with those.
-/// Values are never logged.
+/// Branding and blur privacy mode are always on. There is deliberately
+/// no preset/default password and no compiled-in trusted controller id:
+/// the client gives their ID and the one-time password shown in the
+/// app, and passwordless whitelist trust exists only for ids the client
+/// themselves added in Settings (see pixel_features).
 fn apply_pixel_desk_defaults() {
     // Internal app name must have no space: the Windows installer rejects
     // names with spaces. Display/product branding stays "Pixel Desk".
@@ -2621,60 +2619,17 @@ fn apply_pixel_desk_defaults() {
         "enable-perm-change-in-accept-window".to_owned(),
         "N".to_owned(),
     );
-
-    let preset_password = option_env!("PIXEL_DESK_PRESET_PASSWORD")
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-    if let Some(password) = preset_password {
-        // Store the preset in the same hashed form a signed custom client
-        // would carry ("00" + base64(h1) with its salt), never plaintext.
-        let salt = "pixel-desk-preset";
-        let h1 = config::compute_permanent_password_h1(password, salt);
-        let storage = "00".to_owned() + &encode64(&h1);
-        let mut hard_settings = config::HARD_SETTINGS.write().unwrap();
-        hard_settings.insert("password".to_owned(), storage);
-        hard_settings.insert("salt".to_owned(), salt.to_owned());
-        drop(hard_settings);
-
+    // Stock RustDesk updater disabled: Pixel Desk updates only through
+    // the signed-manifest flow in the Flutter home page. Overwrite (not
+    // just default) so a value carried over from a stock install or an
+    // older build cannot re-enable it.
+    {
         let mut overwrite = config::OVERWRITE_SETTINGS.write().unwrap();
-        // Both passwords stay valid: the preset for unattended support and
-        // the one-time password shown in the app.
+        overwrite.insert(keys::OPTION_ALLOW_AUTO_UPDATE.to_owned(), "N".to_owned());
         overwrite.insert(
-            keys::OPTION_VERIFICATION_METHOD.to_owned(),
-            "use-both-passwords".to_owned(),
+            keys::OPTION_ENABLE_CHECK_UPDATE.to_owned(),
+            "N".to_owned(),
         );
-        overwrite.insert(keys::OPTION_APPROVE_MODE.to_owned(), "password".to_owned());
-        drop(overwrite);
-
-        let mut builtin = config::BUILTIN_SETTINGS.write().unwrap();
-        builtin.insert(
-            keys::OPTION_DISABLE_CHANGE_PERMANENT_PASSWORD.to_owned(),
-            "Y".to_owned(),
-        );
-        builtin.insert(keys::OPTION_DISABLE_CHANGE_ID.to_owned(), "Y".to_owned());
-    }
-
-    // The compiled-in Pixel Web preset id (see pixel_features) is what the
-    // trusted passwordless login checks against; it is not forced into the
-    // ID whitelist on its own, so connecting from another of the user's
-    // machines with ID + password keeps working. If a build-time whitelist
-    // is set, the preset id is merged in so it can never be locked out.
-    let id_whitelist = option_env!("PIXEL_DESK_ID_WHITELIST")
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-    if let Some(whitelist) = id_whitelist {
-        let whitelist = if whitelist
-            .split(',')
-            .any(|x| x.trim() == pixel_features::PIXEL_PRESET_ID)
-        {
-            whitelist.to_owned()
-        } else {
-            format!("{whitelist},{}", pixel_features::PIXEL_PRESET_ID)
-        };
-        config::OVERWRITE_SETTINGS
-            .write()
-            .unwrap()
-            .insert(keys::OPTION_ID_WHITELIST.to_owned(), whitelist);
     }
 }
 

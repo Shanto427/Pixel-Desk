@@ -589,11 +589,16 @@ pub fn is_in_privacy_mode() -> bool {
 
 #[cfg(windows)]
 pub fn pixel_write_registry(level: u32, text: Option<&str>) {
+    // HKLM only: the host service runs as SYSTEM and the blur DLL reads
+    // HKLM only, so a client-writable HKCU value can never influence the
+    // privacy overlay (level, status text or logo).
     use winreg::{enums::*, RegKey};
-    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
-        if let Ok((key, _)) = RegKey::predef(hive).create_subkey("Software\\PixelDesk") {
-            let _ = key.set_value("BlurLevel", &level);
-            if let Some(t) = text { let _ = key.set_value("PrivacyText", &t.to_owned()); }
+    if let Ok((key, _)) =
+        RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey("Software\\PixelDesk")
+    {
+        let _ = key.set_value("BlurLevel", &level);
+        if let Some(t) = text {
+            let _ = key.set_value("PrivacyText", &t.to_owned());
         }
     }
 }

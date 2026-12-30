@@ -4,8 +4,9 @@
 //! `--pixel-blur-overlay`) puts a topmost, layered, acrylic-blur window over
 //! every monitor. The client can still tell where/what work is happening
 //! through the blur, but text, URLs and card numbers are unreadable. The
-//! overlay is excluded from capture (`WDA_EXCLUDEFROMCAPTURE`), so the
-//! controller keeps seeing the real desktop clearly. A Pixel Web logo and a
+//! overlay stays visible to ordinary capture, so a client screenshot shows
+//! the blur, never the clear desktop; only Pixel Desk's own magnifier
+//! capturer excludes it, keeping the controller's view clear. A Pixel Web logo and a
 //! status pill stay visible on the primary monitor: this is a privacy
 //! notice, not a stealth mode. Local input is blocked with the same hook the
 //! stock privacy mode uses. While it is on, the protected session lock
@@ -69,7 +70,7 @@ const FALLBACK_TINT_ALPHA: u8 = 238;
 const BLUR_WINDOW_POLL_INTERVAL_MILLIS: u64 = 100;
 
 pub(super) fn is_supported() -> bool {
-    // SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) needs Windows 10 19041+.
+    // Blur overlay + magnifier-capturer exclusion need Windows 10 19041+.
     is_windows_version_or_greater(10, 0, 19041, 0, 0)
 }
 
@@ -509,7 +510,6 @@ mod overlay {
     const STATUS_TEXT_EN: &str =
         "Protected session locked by Pixel Web — controller will release after work. Please wait, do not turn off your PC";
     const VOICE_TEXT_EN: &str = "Voice call active — you can talk now";
-    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
     const MONITORINFOF_PRIMARY: u32 = 1;
 
     #[repr(C)]
@@ -529,7 +529,6 @@ mod overlay {
 
     type SetWindowCompositionAttributeFn =
         unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> BOOL;
-    type SetWindowDisplayAffinityFn = unsafe extern "system" fn(HWND, u32) -> BOOL;
 
     fn user32_proc<T>(name: &str) -> Option<T> {
         unsafe {
@@ -568,13 +567,6 @@ mod overlay {
         };
         match user32_proc::<SetWindowCompositionAttributeFn>("SetWindowCompositionAttribute") {
             Some(f) => unsafe { FALSE != f(hwnd, &mut data) },
-            None => false,
-        }
-    }
-
-    fn exclude_from_capture(hwnd: HWND) -> bool {
-        match user32_proc::<SetWindowDisplayAffinityFn>("SetWindowDisplayAffinity") {
-            Some(f) => unsafe { FALSE != f(hwnd, WDA_EXCLUDEFROMCAPTURE) },
             None => false,
         }
     }
@@ -768,8 +760,9 @@ mod overlay {
                     continue;
                 }
                 let acrylic = false; // Acrylic accent overrides layered alpha -> transparent. Frosted tint only.
-                // The controller must never see this overlay in the capture.
-                let _ = exclude_from_capture(hwnd);
+                // Deliberately capture-visible: a client screenshot must
+                // show this overlay, not the clear desktop underneath.
+                // Only Pixel Desk's own magnifier capturer excludes it.
                 WINDOW_INFO
                     .lock()
                     .unwrap()
@@ -1024,6 +1017,14 @@ mod overlay {
     }
 
     fn capture_blurred(left: i32, top: i32, width: i32, height: i32) -> Option<image::RgbaImage> {
+        // This helper is not the active blur impl (the WindowInjection DLL
+        // is, and it captures through the Magnification API excluding its
+        // own overlay). A plain screen BitBlt here would capture this
+        // capture-visible overlay itself and blur recursively, so fail
+        // closed to the nearly-opaque tint in render() instead.
+        let _ = (left, top, width, height);
+        return None;
+        #[allow(unreachable_code)]
         unsafe {
             let screen_dc = GetDC(NULL as _);
             if screen_dc.is_null() { return None; }
@@ -1064,7 +1065,7 @@ mod overlay {
             (10, 16, 28, super::FALLBACK_TINT_ALPHA)
         };
         let mut canvas = Canvas::new(width, height, (10, 16, 28, 255));
-        // Real blur: capture screen (overlay excluded from capture), blur heavily.
+        // Tint fallback (see capture_blurred): privacy first.
         let origin = WINDOW_INFO.lock().unwrap().as_ref().and_then(|m| m.get(&(hwnd as isize)).copied()).map(|v| (v.0, v.1)).unwrap_or((0, 0));
         if let Some(bg) = capture_blurred(origin.0, origin.1, width, height) {
             canvas.draw_rgba(&bg, 0, 0);

@@ -222,6 +222,16 @@ pub extern "system" fn privacy_mode_hook_keyboard(
                     let cltr_down = (GetKeyState(VK_CONTROL) as u16) & (0x8000 as u16) > 0;
                     let key = LOBYTE((*ks).vkCode as _);
                     if cltr_down && (key == 'p' as u8 || key == 'P' as u8) {
+                        // Pixel Desk: while the controller holds the protected
+                        // session lock, the client cannot end privacy mode
+                        // locally. Swallow the key so it also cannot open a
+                        // print dialog over the blurred screen. Only the
+                        // controller turning privacy off, or disconnecting,
+                        // releases the lock.
+                        if super::win_topmost_window::pixel_is_session_locked() {
+                            log::trace!("Pixel Desk: ignoring Ctrl+P while session is locked");
+                            return 1;
+                        }
                         // Ctrl + P is pressed, turn off privacy mode
                         if let Some(Err(e)) = super::turn_off_privacy(
                             super::INVALID_PRIVACY_MODE_CONN_ID,

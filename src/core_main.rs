@@ -156,20 +156,26 @@ pub fn core_main() -> Option<CoreMainAction> {
     // launched with no arguments on a machine where Pixel Desk is not
     // installed goes to the install page instead of the portable main
     // window (previously only a filename ending in `install.exe` did).
-    // Service/installer/helper invocations all carry arguments and are
-    // unaffected; `--noinstall` still clears this below, and debug builds
-    // stay portable for development.
+    // A bare `--noinstall` is not a bypass either: on a machine where
+    // Pixel Desk is not installed it also goes to the install page.
+    // Internal helper invocations are unaffected: `--noinstall --elevate`
+    // / `--noinstall --run-as-system` (portable-service bootstrap) carry
+    // the elevate/run-as-system flags, service/installer invocations
+    // carry other arguments, an already-installed machine may still run
+    // portable, and debug builds stay portable for development.
+    let pixel_bare_noinstall = args == ["--noinstall".to_string()];
     let pixel_force_install = cfg!(windows)
         && !cfg!(debug_assertions)
-        && args.is_empty()
+        && (args.is_empty() || pixel_bare_noinstall)
         && !_is_elevate
         && !_is_run_as_system
         && !config::is_disable_installation()
         && !crate::platform::is_installed();
     let click_setup = cfg!(windows)
-        && args.is_empty()
-        && (crate::common::is_setup(&arg_exe) || pixel_force_install);
+        && ((args.is_empty() && crate::common::is_setup(&arg_exe))
+            || pixel_force_install);
     if click_setup && !config::is_disable_installation() {
+        args.clear();
         args.push("--install".to_owned());
         flutter_args.push("--install".to_string());
     }

@@ -3816,6 +3816,7 @@ impl LoginConfigHandler {
         os_username: String,
         os_password: String,
         password: Vec<u8>,
+        allow_pixel_trust: bool,
     ) -> Message {
         let my_id = Config::get_id();
         let (my_id, pure_id) = if let Some((id, _, _)) = self.other_server.as_ref() {
@@ -3914,17 +3915,25 @@ impl LoginConfigHandler {
             my_id,
             my_name: {
                 // Pixel Desk markers (see pixel_features): privacy text,
-                // trusted-login secret (preset-id machine only) and the
-                // blur logo. The host strips all of them before the name
-                // is shown or logged, and acts on them only after auth.
+                // signed trusted-login proof and the blur logo. The host
+                // strips all of them before the name is shown or logged,
+                // and acts on them only after auth.
                 let mut name = display_name;
                 let t = LocalConfig::get_option("pixel-privacy-text");
                 let t = t.trim().replace('\u{1}', " ");
                 if !t.is_empty() {
                     name = format!("{name}\u{1}PIXELTEXT:{t}");
                 }
-                if let Some(secret) = crate::common::pixel_features::controller_trust_secret(&pixel_peer) {
-                    name = format!("{name}\u{1}PIXELTRUST:{secret}");
+                // Trusted login only over a secured stream (no plaintext
+                // fallback) and only for a normal session: terminal,
+                // tunnel, camera and file transfer still need a password.
+                // allow_pixel_trust is false for switch-sides logins.
+                if allow_pixel_trust && self.conn_type == ConnType::DEFAULT_CONN {
+                    if let Some(marker) =
+                        crate::common::pixel_features::controller_trust_marker(&pixel_peer)
+                    {
+                        name = format!("{name}\u{1}PIXELTRUST:{marker}");
+                    }
                 }
                 if let Some(logo) = crate::common::pixel_features::controller_privacy_logo() {
                     name = format!("{name}\u{1}PIXELLOGO:{logo}");
@@ -4994,10 +5003,12 @@ async fn send_login(
     trust: &mut crate::trusted_devices::client::Session,
     peer: &mut Stream,
 ) -> ResultType<()> {
-    let msg_out = lc
-        .read()
-        .unwrap()
-        .create_login_msg(os_username, os_password, password);
+    let msg_out = lc.read().unwrap().create_login_msg(
+        os_username,
+        os_password,
+        password,
+        peer.is_secured(),
+    );
     let msg_out = trust.login(msg_out).await?;
     peer.send(&msg_out).await
 }
@@ -5067,7 +5078,7 @@ async fn send_switch_login_request(
         lr: hbb_common::protobuf::MessageField::some(
             lc.read()
                 .unwrap()
-                .create_login_msg("".to_owned(), "".to_owned(), vec![])
+                .create_login_msg("".to_owned(), "".to_owned(), vec![], false)
                 .login_request()
                 .to_owned(),
         ),

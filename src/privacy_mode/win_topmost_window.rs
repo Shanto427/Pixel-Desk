@@ -5,6 +5,10 @@ use std::{
     ffi::CString,
     io::Error,
     mem::size_of,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 use winapi::{
@@ -39,6 +43,122 @@ const PRIVACY_WINDOW_WAIT_EXTRA_MONITOR_MILLIS: u128 = 500;
 const PRIVACY_WINDOW_POLL_INTERVAL_MILLIS: u64 = 100;
 const WM_RUSTDESK_SHOW_WINDOWS: u32 = WM_APP + 3;
 const WM_RUSTDESK_HIDE_WINDOWS: u32 = WM_APP + 4;
+
+/// Pixel Desk protected session lock, mirrored here so the local input hook
+/// (`win_input`) can refuse Ctrl+P while the controller holds the lock.
+/// Set by the owning connection after privacy mode is verified on; cleared
+/// only after a successful controller turn-off or on disconnect.
+static PIXEL_SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
+
+pub fn pixel_set_session_locked(locked: bool) {
+    PIXEL_SESSION_LOCKED.store(locked, Ordering::SeqCst);
+}
+
+pub fn pixel_is_session_locked() -> bool {
+    PIXEL_SESSION_LOCKED.load(Ordering::SeqCst)
+}
+
+/// Pixel Desk blur watchdog: while a topmost-overlay privacy mode is on, a
+/// host thread re-verifies about once a second that a visible, topmost
+/// overlay still covers every monitor. The owning connection polls this
+/// state on its 1s timer: fresh `seq` is the heartbeat ack sent to the
+/// controller, `dead` makes it warn the controller and clear the reported
+/// privacy state so secure paste is blocked. Two consecutive failed checks
+/// are required, so a display change that briefly recreates the overlays
+/// does not raise a false alarm; a killed broker is still caught in ~2s.
+struct PixelWatchdogState {
+    conn_id: i32,
+    impl_key: String,
+    seq: u64,
+    dead: bool,
+}
+
+static PIXEL_WATCHDOG: Mutex<Option<PixelWatchdogState>> = Mutex::new(None);
+static PIXEL_WATCHDOG_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// (conn_id, impl_key, heartbeat seq, dead) for the current watchdog, if any.
+pub fn pixel_privacy_heartbeat() -> Option<(i32, String, u64, bool)> {
+    PIXEL_WATCHDOG
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|s| (s.conn_id, s.impl_key.clone(), s.seq, s.dead))
+}
+
+fn pixel_watchdog_start(conn_id: i32, impl_key: &str) {
+    let generation = PIXEL_WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    *PIXEL_WATCHDOG.lock().unwrap() = Some(PixelWatchdogState {
+        conn_id,
+        impl_key: impl_key.to_owned(),
+        seq: 0,
+        dead: false,
+    });
+    std::thread::spawn(move || {
+        let mut consecutive_failures = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if PIXEL_WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if pixel_overlay_covers_all_monitors() {
+                consecutive_failures = 0;
+                let mut state = PIXEL_WATCHDOG.lock().unwrap();
+                match state.as_mut() {
+                    Some(s) if s.conn_id == conn_id && !s.dead => {
+                        s.seq = s.seq.wrapping_add(1);
+                    }
+                    _ => return,
+                }
+            } else {
+                consecutive_failures += 1;
+                if consecutive_failures < 2 {
+                    continue;
+                }
+                let mut state = PIXEL_WATCHDOG.lock().unwrap();
+                if let Some(s) = state.as_mut() {
+                    if s.conn_id == conn_id && !s.dead {
+                        s.dead = true;
+                        log::error!(
+                            "Pixel Desk: privacy overlay for conn {} ({}) is gone or not covering; reporting blur dead to controller",
+                            conn_id,
+                            s.impl_key
+                        );
+                    }
+                }
+                return;
+            }
+        }
+    });
+}
+
+fn pixel_watchdog_stop(conn_id: i32) {
+    let mut state = PIXEL_WATCHDOG.lock().unwrap();
+    if state.as_ref().map(|s| s.conn_id) == Some(conn_id) || conn_id == INVALID_PRIVACY_MODE_CONN_ID
+    {
+        *state = None;
+        PIXEL_WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn pixel_overlay_covers_all_monitors() -> bool {
+    let Ok(monitor_rects) = get_monitor_rects() else {
+        return false;
+    };
+    if monitor_rects.is_empty() {
+        return false;
+    }
+    let Ok(hwnds) = find_privacy_hwnds() else {
+        return false;
+    };
+    let visible: Vec<HWND> = filter_visible_hwnds(&hwnds)
+        .into_iter()
+        .filter(|hwnd| unsafe {
+            FALSE != IsWindow(*hwnd)
+                && (GetWindowLongA(*hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST) != 0
+        })
+        .collect();
+    count_covered_monitors(&visible, &monitor_rects) == monitor_rects.len()
+}
 
 struct WindowHandlers {
     hthread: u64,
@@ -93,8 +213,31 @@ impl PrivacyMode for PrivacyModeImpl {
 
     fn turn_on_privacy(&mut self, conn_id: i32) -> ResultType<bool> {
         if self.check_on_conn_id(conn_id)? {
-            log::debug!("Privacy mode of conn {} is already on", conn_id);
-            return Ok(true);
+            // Already on for this conn. If the watchdog found the overlay
+            // dead (e.g. broker killed), do not ack success over a clear
+            // screen: fall through and re-show / restart the broker below.
+            let dead = pixel_privacy_heartbeat()
+                .map(|(id, _, _, dead)| id == conn_id && dead)
+                .unwrap_or(false);
+            if !dead && pixel_overlay_covers_all_monitors() {
+                log::debug!("Privacy mode of conn {} is already on", conn_id);
+                return Ok(true);
+            }
+            log::warn!(
+                "Privacy mode of conn {} was on but overlay is not covering; recovering",
+                conn_id
+            );
+            pixel_watchdog_stop(conn_id);
+            // show_privacy_windows re-hooks; hook() fails if already hooked.
+            allow_err!(super::win_input::unhook());
+            std::thread::sleep(Duration::from_millis(100));
+            self.conn_id = INVALID_PRIVACY_MODE_CONN_ID;
+            self.hwnd = 0;
+            if find_privacy_hwnds().map(|h| h.is_empty()).unwrap_or(true) {
+                // Broker windows are gone; drop the stale process handle so
+                // start() below launches a fresh broker.
+                self.stop();
+            }
         }
 
         let exe_file = std::env::current_exe()?;
@@ -120,6 +263,14 @@ impl PrivacyMode for PrivacyModeImpl {
             },
             None,
         );
+        // Broker may have died while privacy was off (stale process handle,
+        // no windows): drop the handle so start() launches a fresh broker
+        // instead of failing this turn-on and only succeeding on retry.
+        if !self.handlers.is_default()
+            && find_privacy_hwnds().map(|h| h.is_empty()).unwrap_or(true)
+        {
+            self.stop();
+        }
         let should_start_broker = self.handlers.is_default();
         if should_start_broker {
             log::info!("turn_on_privacy, broker not running, try start");
@@ -154,11 +305,13 @@ impl PrivacyMode for PrivacyModeImpl {
             // Otherwise the peer may receive a success-like state and then a
             // failed turn-off response for the same request.
             if hide_result.is_ok() {
+                pixel_watchdog_stop(self.conn_id);
+                pixel_set_session_locked(false);
                 if let Some(state) = state {
                     allow_err!(super::set_privacy_mode_state(
                         conn_id,
                         state,
-                        PRIVACY_MODE_IMPL.to_string(),
+                        self.impl_key.clone(),
                         1_000
                     ));
                 }
@@ -371,6 +524,7 @@ impl PrivacyModeImpl {
                 };
                 self.conn_id = conn_id;
                 self.hwnd = *hwnd as _;
+                pixel_watchdog_start(conn_id, &self.impl_key);
                 Ok(())
             }
             Err(e) => {

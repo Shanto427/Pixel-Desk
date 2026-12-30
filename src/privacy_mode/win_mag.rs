@@ -12,7 +12,20 @@ pub fn create_capturer(
     width: usize,
     height: usize,
 ) -> ResultType<Option<scrap::CapturerMag>> {
-    if !super::is_current_privacy_mode_impl(PRIVACY_MODE_IMPL) {
+    // Pixel Desk: every topmost-overlay privacy impl (Blur 1/2 and stock
+    // Mode 1) keeps its overlay visible to ordinary capture, so a client
+    // screenshot shows the blur/blackout instead of the clear desktop.
+    // Only this capturer excludes the overlay (MagSetWindowFilterList),
+    // which is what keeps the controller's view clear. Without this, the
+    // DXGI/GDI capturer would send the blurred overlay to the controller.
+    let impl_key = super::get_cur_impl_key().unwrap_or_default();
+    if !matches!(
+        impl_key.as_str(),
+        PRIVACY_MODE_IMPL
+            | super::PRIVACY_MODE_IMPL_WIN_BLUR
+            | super::PRIVACY_MODE_IMPL_WIN_BLUR2
+            | super::PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE
+    ) {
         return Ok(None);
     }
 

@@ -12,34 +12,39 @@
 //! `Connection::apply_pixel_pending`). Acting pre-auth would let any
 //! unauthenticated peer set the privacy text/logo or plant a trust secret.
 //!
-//! Trusted whitelist security model:
-//! - Passwordless login is accepted only when the peer id is the compiled-in
-//!   Pixel Web preset id AND the presented `PIXELTRUST` secret matches the
-//!   hash stored host-side in the `pixel-trusted-keys` config option
-//!   (JSON map id -> sha256 hex of the secret; the secret itself is never
-//!   stored on the host). The id alone is self-reported and never enough.
-//! - Secrets are per-host: generated/stored controller-side in the local
-//!   option `pixel-trust-secrets` (JSON map peer id -> secret), so a host
-//!   that learns its secret cannot impersonate the preset id to other
-//!   hosts. Each is first established on its host after a
-//!   password-authenticated (or client click-approved) session from the
-//!   preset id. It is a bearer secret: anyone who copies it from the
-//!   controller's local config can impersonate the preset id to that
-//!   host until the host entry is removed. Removing trust = delete the id
-//!   entry from `pixel-trusted-keys`, via Settings > Security > Whitelist
-//!   on the host (or `--option pixel-trusted-keys '{}'` on an installed,
-//!   elevated host, or by editing the config file).
+//! Trusted whitelist security model (client-managed, no preset id):
+//! - There is NO compiled-in trusted/preset controller id. Passwordless
+//!   login is possible only for a controller id the client themselves
+//!   added in Settings > Security > Whitelist on the host. Adding an id
+//!   stores a `pending` entry in the `pixel-trusted-keys` config option;
+//!   connecting alone never creates or overwrites an entry (no
+//!   auto-trust on connect, including click-approve / switch-sides).
+//! - Each controller keeps a per-host Ed25519 keypair (private key only
+//!   on the controller, DPAPI-encrypted at rest on Windows; see
+//!   `controller_trust_marker`). On the first *authorized* session after
+//!   the client added the id as pending, the host enrolls the presented
+//!   public key (`ed25519:<base64>`) — only into a pending entry, never
+//!   overwriting an enrolled one. Removing the id in Settings revokes
+//!   it; re-adding makes it pending again for a fresh enrollment.
+//! - Login proof is a signature over
+//!   `pixel-trust-v2|<host id>|<controller id>|<unix ts>|<nonce>`:
+//!   the secret/private key never travels, timestamps must be within
+//!   +/-120s and each nonce is single-use (replay cache), so a captured
+//!   marker cannot be replayed. The controller only sends the marker
+//!   on a secured stream and only for the default connection type
+//!   (terminal / tunnel / camera / file transfer still need a password),
+//!   so there is no plaintext fallback for trusted login. The id alone
+//!   (self-reported) is never enough; host 2FA, if set, still applies.
+//! - Legacy entries from the old preset-id/secret-hash model are not
+//!   trusted: they must be removed and re-added by the client.
 
 use hbb_common::{
+    base64::{engine::general_purpose::STANDARD, Engine as _},
     config::{Config, LocalConfig},
     log,
-    sha2::{Digest, Sha256},
+    sodiumoxide::crypto::sign::{self, PublicKey, SecretKey, Signature},
 };
 use std::sync::Mutex;
-
-/// Pixel Web main controller id, compiled in. Only this id can ever be
-/// trusted for passwordless login, and only with a matching secret.
-pub const PIXEL_PRESET_ID: &str = "433641247";
 
 pub const OPT_TRUSTED_KEYS: &str = "pixel-trusted-keys";
 pub const OPT_TRUST_SECRETS: &str = "pixel-trust-secrets";
@@ -94,25 +99,79 @@ fn bare_id(id: &str) -> &str {
     id.split('@').next().unwrap_or(id)
 }
 
-pub fn is_preset_id(id: &str) -> bool {
-    bare_id(id) == PIXEL_PRESET_ID
+/// Value stored for a client-added id that has not enrolled a key yet.
+pub const TRUST_PENDING: &str = "pending";
+const TRUST_ENROLLED_PREFIX: &str = "ed25519:";
+const TRUST_TS_WINDOW_SECS: i64 = 120;
+
+// Single-use nonces from accepted trusted logins (replay cache).
+static USED_TRUST_NONCES: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
+
+fn trust_message(host_id: &str, peer_id: &str, ts: i64, nonce: &str) -> Vec<u8> {
+    format!(
+        "pixel-trust-v2|{}|{}|{}|{}",
+        bare_id(host_id),
+        bare_id(peer_id),
+        ts,
+        nonce
+    )
+    .into_bytes()
 }
 
-fn secret_hash(secret: &str) -> String {
-    let digest = Sha256::digest(secret.as_bytes());
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+/// Parse `v2.<ts>.<nonce>.<sig b64>.<public key b64>`.
+fn parse_trust_marker(
+    marker: &str,
+) -> Option<(i64, String, [u8; 64], [u8; 32])> {
+    let mut parts = marker.split('.');
+    if parts.next()? != "v2" {
+        return None;
+    }
+    let ts: i64 = parts.next()?.parse().ok()?;
+    let nonce = parts.next()?.to_owned();
+    if nonce.len() < 16 || nonce.len() > 64 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let sig = STANDARD.decode(parts.next()?).ok()?;
+    let pk = STANDARD.decode(parts.next()?).ok()?;
+    if parts.next().is_some() || sig.len() != 64 || pk.len() != 32 {
+        return None;
+    }
+    let mut sig_arr = [0u8; 64];
+    sig_arr.copy_from_slice(&sig);
+    let mut pk_arr = [0u8; 32];
+    pk_arr.copy_from_slice(&pk);
+    Some((ts, nonce, sig_arr, pk_arr))
 }
 
-fn ct_eq(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
+fn verify_trust_signature(
+    host_id: &str,
+    peer_id: &str,
+    pk: [u8; 32],
+    ts: i64,
+    nonce: &str,
+    sig: [u8; 64],
+    now: i64,
+) -> bool {
+    if (now - ts).abs() > TRUST_TS_WINDOW_SECS {
         return false;
     }
-    let mut diff = 0u8;
-    for i in 0..a.len() {
-        diff |= a[i] ^ b[i];
+    let _ = hbb_common::sodiumoxide::init();
+    sign::verify_detached(
+        &Signature(sig),
+        &trust_message(host_id, peer_id, ts, nonce),
+        &PublicKey(pk),
+    )
+}
+
+fn record_trust_nonce(peer_id: &str, nonce: &str, now: i64) -> bool {
+    let key = format!("{}|{}", bare_id(peer_id), nonce);
+    let mut used = USED_TRUST_NONCES.lock().unwrap();
+    used.retain(|(_, ts)| now - *ts <= TRUST_TS_WINDOW_SECS * 2);
+    if used.iter().any(|(k, _)| *k == key) {
+        return false;
     }
-    diff == 0
+    used.push((key, now));
+    true
 }
 
 fn trusted_map() -> serde_json::Map<String, serde_json::Value> {
@@ -123,45 +182,207 @@ fn trusted_map() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// Host side: may this peer log in without a password?
-/// Never on id alone: preset id AND a stored, matching secret hash.
-pub fn trusted_login_ok(peer_id: &str, secret: Option<&str>) -> bool {
-    if !is_preset_id(peer_id) {
+/// Only a client-added, enrolled id presenting a fresh, single-use
+/// signature from the enrolled key. Never on id alone, never for a
+/// pending or legacy entry.
+pub fn trusted_login_ok(peer_id: &str, marker: Option<&str>) -> bool {
+    let peer = bare_id(peer_id);
+    if peer.is_empty() {
         return false;
     }
-    let Some(secret) = secret.filter(|s| s.len() >= 32) else {
+    let Some(stored) = trusted_map()
+        .get(peer)
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+    else {
         return false;
     };
-    match trusted_map().get(PIXEL_PRESET_ID).and_then(|v| v.as_str()) {
-        Some(stored) => ct_eq(stored, &secret_hash(secret)),
-        None => false,
+    let Some(pk_b64) = stored.strip_prefix(TRUST_ENROLLED_PREFIX) else {
+        return false;
+    };
+    let Ok(pk) = STANDARD.decode(pk_b64) else {
+        return false;
+    };
+    if pk.len() != 32 {
+        return false;
     }
+    let mut pk_arr = [0u8; 32];
+    pk_arr.copy_from_slice(&pk);
+    let Some((ts, nonce, sig, _presented_pk)) = marker.and_then(parse_trust_marker) else {
+        return false;
+    };
+    let now = now_ts();
+    // Verify against the enrolled key only; the presented key in the
+    // marker is for pending enrollment and proves nothing here.
+    if !verify_trust_signature(&Config::get_id(), peer, pk_arr, ts, &nonce, sig, now) {
+        return false;
+    }
+    record_trust_nonce(peer, &nonce, now)
 }
 
-/// Host side: remember (hash of) the secret after an authenticated session
-/// from the preset id. No-op for any other id.
-pub fn store_trusted_secret(peer_id: &str, secret: &str) {
-    if !is_preset_id(peer_id) || secret.len() < 32 {
+/// Host side: enroll the presented public key after an authorized
+/// session, but ONLY into an entry the client added as `pending` in
+/// Settings. Connecting never creates an entry and an enrolled key is
+/// never overwritten; revoking/re-enrolling is remove + re-add in
+/// Settings by the client.
+pub fn store_trusted_secret(peer_id: &str, marker: &str) {
+    let peer = bare_id(peer_id);
+    if peer.is_empty() {
         return;
     }
+    let Some((ts, nonce, sig, pk)) = parse_trust_marker(marker) else {
+        return;
+    };
     let _guard = JSON_OPTION_LOCK.lock().unwrap();
     let mut map = trusted_map();
+    if map.get(peer).and_then(|v| v.as_str()) != Some(TRUST_PENDING) {
+        return;
+    }
+    // Proof of possession of the private key being enrolled.
+    if !verify_trust_signature(&Config::get_id(), peer, pk, ts, &nonce, sig, now_ts()) {
+        log::warn!("Pixel Desk: pending whitelist enrollment signature invalid");
+        return;
+    }
     map.insert(
-        PIXEL_PRESET_ID.to_owned(),
-        serde_json::Value::String(secret_hash(secret)),
+        peer.to_owned(),
+        serde_json::Value::String(format!("{TRUST_ENROLLED_PREFIX}{}", STANDARD.encode(pk))),
     );
     Config::set_option(
         OPT_TRUSTED_KEYS.to_owned(),
         serde_json::Value::Object(map).to_string(),
     );
-    log::info!("Pixel Desk: trusted key stored for preset id");
+    log::info!("Pixel Desk: whitelist key enrolled for client-added id");
 }
 
-/// Controller side: the per-host secret to present to `peer_id`,
-/// generating and persisting one on first use. Only the preset-id
-/// machine generates secrets; other controllers present nothing and log
-/// in with a password as usual.
-pub fn controller_trust_secret(peer_id: &str) -> Option<String> {
-    if !is_preset_id(&Config::get_id()) || peer_id.is_empty() {
+// --- Controller-side private key storage ---
+//
+// On Windows the per-host Ed25519 secret key is encrypted with DPAPI
+// (CryptProtectData, current-user scope, UI forbidden) before it is
+// written to the local config, stored as `dpapi1:<base64>`. Another
+// Windows user / offline disk copy cannot decrypt it; malware running
+// as the same user still can, as with any user-scoped store. On other
+// platforms there is no equivalent wired up here, so the key is stored
+// as `plain1:<base64>` in the local config file (documented limit;
+// Pixel Desk ships for Windows).
+#[cfg(windows)]
+fn dpapi_crypt(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            data_in: *const DataBlob,
+            description: *const u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut std::ffi::c_void,
+            prompt_struct: *const std::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            data_in: *const DataBlob,
+            description: *mut *mut u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut std::ffi::c_void,
+            prompt_struct: *const std::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+    extern "system" {
+        fn LocalFree(mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+    let input = DataBlob {
+        cb_data: data.len() as u32,
+        pb_data: data.as_ptr() as *mut u8,
+    };
+    let mut output = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        if protect {
+            CryptProtectData(
+                &input,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        }
+    };
+    if ok == 0 || output.pb_data.is_null() {
+        return None;
+    }
+    let result = unsafe {
+        std::slice::from_raw_parts(output.pb_data, output.cb_data as usize).to_vec()
+    };
+    unsafe {
+        LocalFree(output.pb_data as *mut std::ffi::c_void);
+    }
+    Some(result)
+}
+
+fn protect_secret_key(sk: &[u8; 64]) -> String {
+    #[cfg(windows)]
+    if let Some(encrypted) = dpapi_crypt(sk, true) {
+        return format!("dpapi1:{}", STANDARD.encode(encrypted));
+    }
+    format!("plain1:{}", STANDARD.encode(sk))
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect_b64(b64: &str) -> Option<Vec<u8>> {
+    dpapi_crypt(&STANDARD.decode(b64).ok()?, false)
+}
+
+#[cfg(not(windows))]
+fn dpapi_unprotect_b64(_b64: &str) -> Option<Vec<u8>> {
+    None
+}
+
+fn unprotect_secret_key(stored: &str) -> Option<[u8; 64]> {
+    let raw = if let Some(b64) = stored.strip_prefix("dpapi1:") {
+        dpapi_unprotect_b64(b64)?
+    } else if let Some(b64) = stored.strip_prefix("plain1:") {
+        STANDARD.decode(b64).ok()?
+    } else {
+        // Legacy plaintext secret from the old model: not usable as a
+        // signing key; caller regenerates and the host must re-enroll.
+        return None;
+    };
+    if raw.len() != 64 {
+        return None;
+    }
+    let mut sk = [0u8; 64];
+    sk.copy_from_slice(&raw);
+    Some(sk)
+}
+
+/// Controller side: signed trusted-login marker for `peer_id`, or None.
+/// Generates and persists a per-host Ed25519 keypair on first use. The
+/// caller must only send this on a secured stream (see client.rs);
+/// enrollment additionally requires the client to have added this
+/// controller's id as pending on the host.
+pub fn controller_trust_marker(peer_id: &str) -> Option<String> {
+    let peer = bare_id(peer_id);
+    if peer.is_empty() {
         return None;
     }
     let _guard = JSON_OPTION_LOCK.lock().unwrap();
@@ -170,25 +391,53 @@ pub fn controller_trust_secret(peer_id: &str) -> Option<String> {
             .ok()
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
-    if let Some(existing) = map.get(peer_id).and_then(|v| v.as_str()) {
-        if existing.len() >= 32 {
-            return Some(existing.to_owned());
+    let stored = map.get(peer).and_then(|v| v.as_str()).map(str::to_owned);
+    let sk = stored.as_deref().and_then(unprotect_secret_key);
+    let sk = match sk {
+        Some(sk) => {
+            // Migrate a plaintext-stored key to DPAPI on Windows.
+            #[cfg(windows)]
+            if stored.as_deref().map_or(false, |v| v.starts_with("plain1:")) {
+                map.insert(
+                    peer.to_owned(),
+                    serde_json::Value::String(protect_secret_key(&sk)),
+                );
+                LocalConfig::set_option(
+                    OPT_TRUST_SECRETS.to_owned(),
+                    serde_json::Value::Object(map).to_string(),
+                );
+            }
+            sk
         }
-    }
-    let secret = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
+        None => {
+            let _ = hbb_common::sodiumoxide::init();
+            let (_pk, secret) = sign::gen_keypair();
+            let sk = secret.0;
+            map.insert(
+                peer.to_owned(),
+                serde_json::Value::String(protect_secret_key(&sk)),
+            );
+            LocalConfig::set_option(
+                OPT_TRUST_SECRETS.to_owned(),
+                serde_json::Value::Object(map).to_string(),
+            );
+            sk
+        }
+    };
+    // libsodium secret key layout: seed || public key.
+    let mut pk = [0u8; 32];
+    pk.copy_from_slice(&sk[32..]);
+    let ts = now_ts();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let sig = sign::sign_detached(
+        &trust_message(&peer, &Config::get_id(), ts, &nonce),
+        &SecretKey(sk),
     );
-    map.insert(
-        peer_id.to_owned(),
-        serde_json::Value::String(secret.clone()),
-    );
-    LocalConfig::set_option(
-        OPT_TRUST_SECRETS.to_owned(),
-        serde_json::Value::Object(map).to_string(),
-    );
-    Some(secret)
+    Some(format!(
+        "v2.{ts}.{nonce}.{}.{}",
+        STANDARD.encode(sig.0),
+        STANDARD.encode(pk)
+    ))
 }
 
 /// Controller side: logo value for the login marker, if set and small
@@ -225,11 +474,13 @@ pub fn store_privacy_logo(logo: &str) {
     if base64.is_empty() || base64.len() > MAX_LOGO_CHARS {
         return;
     }
+    // HKLM only (see pixel_write_registry): never HKCU, which the client
+    // user could write to spoof the privacy-screen logo.
     use winreg::{enums::*, RegKey};
-    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
-        if let Ok((key, _)) = RegKey::predef(hive).create_subkey("Software\\PixelDesk") {
-            let _ = key.set_value("PrivacyLogo", &base64.to_owned());
-        }
+    if let Ok((key, _)) =
+        RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey("Software\\PixelDesk")
+    {
+        let _ = key.set_value("PrivacyLogo", &base64.to_owned());
     }
 }
 
@@ -239,13 +490,10 @@ pub fn store_privacy_logo(logo: &str) {
 #[cfg(windows)]
 pub fn clear_privacy_logo() {
     use winreg::{enums::*, RegKey};
-    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
-        if let Ok(key) = RegKey::predef(hive).open_subkey_with_flags(
-            "Software\\PixelDesk",
-            KEY_WRITE,
-        ) {
-            let _ = key.delete_value("PrivacyLogo");
-        }
+    if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags("Software\\PixelDesk", KEY_WRITE)
+    {
+        let _ = key.delete_value("PrivacyLogo");
     }
 }
 
@@ -363,58 +611,6 @@ pub fn auto_reconnect_after_restart() -> bool {
     LocalConfig::get_option(OPT_AUTO_RECONNECT_RESTART) != "N"
 }
 
-/// Host side, Windows: clear the clipboard and the Win+V clipboard
-/// history when an authorized session ends, so nothing copied during
-/// the session (card numbers, passwords) stays on the client's machine.
-///
-/// Notes / limits:
-/// - `ClearHistory` is all-or-nothing: Windows exposes no supported
-///   per-item delete by time from here, so the client's own earlier
-///   Win+V items are cleared too. That is the requested behaviour.
-/// - Browser autofill is deliberately NOT touched: there is no safe way
-///   to delete only this session's autofill entries without risking the
-///   client's saved logins/cards, and deleting saved client data is out
-///   of scope. Session-only browser data is the browser's own
-///   private/incognito window, which the controller should use.
-/// - Runs on a helper thread; the clipboard belongs to the interactive
-///   session this server process runs in.
-#[cfg(windows)]
-pub fn cleanup_clipboard_after_session() {
-    std::thread::spawn(|| {
-        use std::os::windows::process::CommandExt;
-        use winapi::um::winuser::{CloseClipboard, EmptyClipboard, OpenClipboard};
-        // Another app may hold the clipboard briefly; retry a few times.
-        for _ in 0..10 {
-            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
-                unsafe {
-                    EmptyClipboard();
-                    CloseClipboard();
-                }
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        // Win+V history via the WinRT clipboard API; no WinRT feature is
-        // compiled into this crate, so use PowerShell's built-in WinRT
-        // projection. CREATE_NO_WINDOW = 0x0800_0000.
-        let script = "try{[Windows.ApplicationModel.DataTransfer.Clipboard,\
-            Windows.ApplicationModel.DataTransfer,ContentType=WindowsRuntime]::ClearHistory()}catch{}";
-        match std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .creation_flags(0x0800_0000)
-            .spawn()
-        {
-            Ok(mut child) => {
-                let _ = child.wait();
-            }
-            Err(e) => log::warn!("Pixel Desk: clipboard history clear failed to start: {e}"),
-        }
-    });
-}
-
-#[cfg(not(windows))]
-pub fn cleanup_clipboard_after_session() {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,17 +626,39 @@ mod tests {
     }
 
     #[test]
-    fn preset_id_matches_bare_and_cross_server() {
-        assert!(is_preset_id(PIXEL_PRESET_ID));
-        assert!(is_preset_id("433641247@rs-ny.rustdesk.com"));
-        assert!(!is_preset_id("433641248"));
-        assert!(!is_preset_id(""));
+    fn id_alone_never_trusted() {
+        assert!(!trusted_login_ok("123456789", None));
+        assert!(!trusted_login_ok("123456789", Some("v2.0.00.invalid.invalid")));
+        assert!(!trusted_login_ok("", None));
     }
 
     #[test]
-    fn id_alone_never_trusted() {
-        assert!(!trusted_login_ok(PIXEL_PRESET_ID, None));
-        assert!(!trusted_login_ok(PIXEL_PRESET_ID, Some("short")));
-        assert!(!trusted_login_ok("123456789", Some(&"a".repeat(64))));
+    fn signature_verifies_once_and_replay_is_rejected() {
+        let _ = hbb_common::sodiumoxide::init();
+        let (pk, sk) = sign::gen_keypair();
+        let now = now_ts();
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let sig = sign::sign_detached(
+            &trust_message("111222333", "444555666", now, &nonce),
+            &sk,
+        );
+        assert!(verify_trust_signature(
+            "111222333", "444555666", pk.0, now, &nonce, sig.0, now
+        ));
+        // Wrong host binding and stale timestamps fail.
+        assert!(!verify_trust_signature(
+            "999888777", "444555666", pk.0, now, &nonce, sig.0, now
+        ));
+        assert!(!verify_trust_signature(
+            "111222333",
+            "444555666",
+            pk.0,
+            now,
+            &nonce,
+            sig.0,
+            now + TRUST_TS_WINDOW_SECS + 1
+        ));
+        assert!(record_trust_nonce("444555666", &nonce, now));
+        assert!(!record_trust_nonce("444555666", &nonce, now));
     }
 }
