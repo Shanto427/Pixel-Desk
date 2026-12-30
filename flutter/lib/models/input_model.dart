@@ -317,6 +317,63 @@ class ToReleaseKeys {
   }
 }
 
+/// Pixel Desk blur-death guard (controller side).
+///
+/// The host watchdog re-verifies the blur overlay every ~1s and, if it
+/// dies, clears the reported privacy state. That transition (privacy on ->
+/// off without the controller asking) is recorded here so secure paste can
+/// tell "blur died" apart from "blur was never on / I turned it off":
+/// after a death, paste is blocked (no "paste anyway") until blur is
+/// successfully turned on again. Toolbar toggles call [markIntentionalOff]
+/// before turning privacy off so a deliberate off is not treated as death.
+/// A shortcut-initiated off is not marked and therefore fails closed.
+class PixelPrivacyGuard {
+  static final _watched = <String, RxString>{};
+  static final _workers = <String, Worker>{};
+  static final _lastImpl = <String, String>{};
+  static final _deadAt = <String, DateTime>{};
+  static final _intentionalOffAt = <String, DateTime>{};
+
+  static void watch(String id) {
+    if (id.isEmpty) return;
+    if (!Get.isRegistered<RxString>(tag: PrivacyModeState.tag(id))) return;
+    final state = PrivacyModeState.find(id);
+    if (identical(_watched[id], state)) return;
+    _workers[id]?.dispose();
+    _watched[id] = state;
+    _lastImpl[id] = state.value;
+    _workers[id] = ever<String>(state, (value) {
+      final previous = _lastImpl[id] ?? '';
+      _lastImpl[id] = value;
+      if (value.isNotEmpty) {
+        _deadAt.remove(id);
+        return;
+      }
+      if (previous.isEmpty) return;
+      final intentional = _intentionalOffAt[id];
+      if (intentional != null &&
+          DateTime.now().difference(intentional) <
+              const Duration(seconds: 15)) {
+        return;
+      }
+      _deadAt[id] = DateTime.now();
+    });
+  }
+
+  static void markIntentionalOff(String id) {
+    if (id.isEmpty) return;
+    watch(id);
+    _intentionalOffAt[id] = DateTime.now();
+  }
+
+  /// True if blur was on and then disappeared without the controller
+  /// turning it off, and has not been successfully turned back on since.
+  static bool blurDied(String id) {
+    watch(id);
+    return _deadAt.containsKey(id);
+  }
+}
+
 class InputModel {
   // Side mouse button support for Linux.
   // Flutter's Linux embedder drops X11 button 8/9 events, so we capture them
@@ -535,21 +592,32 @@ class InputModel {
           command: isMacOS);
       return;
     }
-    final pasteValue = text;
+    var pasteValue = text;
     void pasteText() =>
         bind.sessionInputString(sessionId: sessionId, value: pasteValue);
 
+    // The blur check + paste itself, run once the newline warning below
+    // (if any) has been answered.
+    void proceed() {
+    PixelPrivacyGuard.watch(ffi.id);
     var privacyImpl = '';
     if (Get.isRegistered<RxString>(tag: PrivacyModeState.tag(ffi.id))) {
       privacyImpl = PrivacyModeState.find(ffi.id).value;
     }
     // Any active privacy mode (Blur 1/2 or stock Mode 1/2) hides the
-    // typed text from the client, so no warning is needed.
+    // typed text from the client, so no warning is needed. The host
+    // watchdog re-verifies the overlay every ~1s and clears this state
+    // if it dies, so a non-empty state is fresh proof, not a stale flag.
     if (privacyImpl.isNotEmpty) {
       pasteText();
       return;
     }
     if (_securePasteWarningOpen) return;
+
+    // Blur was on and died (host watchdog reported it): paste is blocked
+    // outright. No "paste anyway" here; the only ways forward are turning
+    // blur back on or cancelling.
+    final blurDied = PixelPrivacyGuard.blurDied(ffi.id);
 
     final impls = ffi.ffiModel.pi
             .platformAdditions[kPlatformAdditionsSupportedPrivacyModeImpl]
@@ -561,6 +629,27 @@ class InputModel {
                     e is List && e.isNotEmpty && e[0] == kPrivacyModeImplBlur) ??
                 false);
 
+    void showPasteCancelled() {
+      if (ffi.closed) return;
+      _securePasteWarningOpen = true;
+      ffi.dialogManager.show((setState, close, context) {
+        void done() {
+          _securePasteWarningOpen = false;
+          close();
+        }
+
+        return CustomAlertDialog(
+          title: Text(translate('Paste cancelled')),
+          content: Text(translate(
+              'Blur did not turn on in time, so nothing was pasted. The client screen may be visible.')),
+          actions: [
+            dialogButton('OK', onPressed: done, isOutline: true),
+          ],
+          onCancel: done,
+        );
+      }, clickMaskDismiss: false, backDismiss: false);
+    }
+
     _securePasteWarningOpen = true;
     ffi.dialogManager.show((setState, close, context) {
       void done() {
@@ -569,18 +658,21 @@ class InputModel {
       }
 
       return CustomAlertDialog(
-        title: Text(translate('Blur is off')),
-        content: Text(translate(blurAvailable
-            ? 'Privacy blur is not active, so the client can read what you paste. Enable Blur 1 first?'
-            : 'Privacy blur is not active, so the client can read what you paste. Blur is not available for this device.')),
+        title: Text(translate(blurDied ? 'Blur stopped' : 'Blur is off')),
+        content: Text(translate(blurDied
+            ? 'Blur stopped on the client PC, so the client screen may be visible. Paste is blocked until blur is turned on again.'
+            : blurAvailable
+                ? 'Privacy blur is not active, so the client can read what you paste. Enable Blur 1 first?'
+                : 'Privacy blur is not active, so the client can read what you paste. Blur is not available for this device.')),
         actions: [
           dialogButton('Cancel', onPressed: done, isOutline: true),
-          dialogButton('Paste anyway',
-              onPressed: () {
-                done();
-                pasteText();
-              },
-              isOutline: true),
+          if (!blurDied)
+            dialogButton('Paste anyway',
+                onPressed: () {
+                  done();
+                  pasteText();
+                },
+                isOutline: true),
           if (blurAvailable)
             dialogButton('Enable Blur 1 and paste', onPressed: () async {
               done();
@@ -588,19 +680,79 @@ class InputModel {
                   sessionId: sessionId,
                   implKey: kPrivacyModeImplBlur,
                   on: true);
-              // Wait until the peer reports Blur 1 active (max ~3s) so the
-              // text is not typed while the client screen is still clear.
-              for (var i = 0; i < 30 && !ffi.closed; i++) {
+              // Wait until the peer reports Blur 1 active (max ~8s: host
+              // turn-on plus its capturer verification) so the text is not
+              // typed while the client screen is still clear. On timeout
+              // the paste is CANCELLED, never typed into a clear screen.
+              var blurOn = false;
+              for (var i = 0; i < 80 && !ffi.closed; i++) {
                 if (Get.isRegistered<RxString>(
                         tag: PrivacyModeState.tag(ffi.id)) &&
                     PrivacyModeState.find(ffi.id).value ==
                         kPrivacyModeImplBlur) {
+                  blurOn = true;
                   break;
                 }
                 await Future.delayed(const Duration(milliseconds: 100));
               }
-              if (!ffi.closed) pasteText();
+              if (ffi.closed) return;
+              // Re-check at the paste moment: blur may have died again
+              // between the wait succeeding and now.
+              final stillOn = Get.isRegistered<RxString>(
+                      tag: PrivacyModeState.tag(ffi.id)) &&
+                  PrivacyModeState.find(ffi.id).value.isNotEmpty &&
+                  !PixelPrivacyGuard.blurDied(ffi.id);
+              if (blurOn && stillOn) {
+                pasteText();
+              } else {
+                showPasteCancelled();
+              }
             }),
+        ],
+        onCancel: done,
+      );
+    }, clickMaskDismiss: false, backDismiss: false);
+    }
+
+    // Pixel Desk: secure paste types keystrokes, so a line break in the
+    // copied text presses Enter on the client PC and can submit a form
+    // (e.g. a payment) halfway through. Warn first; the controller can
+    // paste as one line (line breaks become spaces), paste as-is, or
+    // cancel. Runs before the blur warning so both checks still apply.
+    if (!text.contains('\n') && !text.contains('\r')) {
+      proceed();
+      return;
+    }
+    if (_securePasteWarningOpen) return;
+    _securePasteWarningOpen = true;
+    ffi.dialogManager.show((setState, close, context) {
+      void done() {
+        _securePasteWarningOpen = false;
+        close();
+      }
+
+      return CustomAlertDialog(
+        title: Text(translate('Line breaks in pasted text')),
+        content: Text(translate(
+            'The copied text contains line breaks. Secure paste types '
+            'keystrokes, so each line break presses Enter on the client '
+            'PC and may submit a form.')),
+        actions: [
+          dialogButton('Cancel', onPressed: done, isOutline: true),
+          dialogButton('Paste as one line',
+              onPressed: () {
+                done();
+                pasteValue = text
+                    .replaceAll('\r\n', ' ')
+                    .replaceAll('\n', ' ')
+                    .replaceAll('\r', ' ');
+                proceed();
+              },
+              isOutline: true),
+          dialogButton('Paste anyway', onPressed: () {
+            done();
+            proceed();
+          }),
         ],
         onCancel: done,
       );

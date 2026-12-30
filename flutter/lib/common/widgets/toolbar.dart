@@ -9,6 +9,7 @@ import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/models/input_model.dart' show PixelPrivacyGuard;
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
@@ -524,31 +525,37 @@ void _showPcHealthDialog(String id, FFI ffi) {
 void _showToolboxDialog(FFI ffi, VoidCallback openTerminal) {
   // [title, description, fixed PowerShell command] — peer terminal
   // default shell on Windows is PowerShell (terminal_helper.rs).
+  // [title, description, command, destructive warning or '']
   final tools = <List<String>>[
     [
       'Temp clean',
       'Delete temporary files of the signed-in user.',
       "Remove-Item \"\$env:TEMP\\*\" -Recurse -Force -ErrorAction SilentlyContinue; Write-Host 'Temp clean done'",
+      'Warning: this permanently deletes everything in the client\'s Temp folder. Unsaved work or installers stored there will be lost and cannot be recovered.',
     ],
     [
       'DNS flush',
       'Clear the DNS resolver cache.',
       'ipconfig /flushdns',
+      '',
     ],
     [
       'Network fix',
       'Flush DNS and reset Winsock. Needs a PC restart to finish; the connection may drop after restart.',
       "ipconfig /flushdns; netsh winsock reset; Write-Host 'Restart the PC to finish network fix'",
+      'Warning: resetting Winsock can break VPN/antivirus network filters until they are repaired or reinstalled, and the PC must be restarted to finish. Do not run this during other work on the client PC.',
     ],
     [
       'Disk space',
       'Show used/free space of every drive (read-only).',
       "Get-PSDrive -PSProvider FileSystem | Select-Object Name,@{n='UsedGB';e={[math]::Round(\$_.Used/1GB,1)}},@{n='FreeGB';e={[math]::Round(\$_.Free/1GB,1)}}",
+      '',
     ],
     [
       'Windows Update check',
       'List pending Windows updates (read-only, can take a few minutes).',
       "(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0').Updates | Select-Object Title",
+      '',
     ],
   ];
   ffi.dialogManager.show((setState, close, context) {
@@ -566,6 +573,10 @@ void _showToolboxDialog(FFI ffi, VoidCallback openTerminal) {
                 contentPadding: EdgeInsets.zero,
                 title: Text(translate(tool[0])),
                 subtitle: Text(translate(tool[1])),
+                trailing: tool.length > 3 && tool[3].isNotEmpty
+                    ? const Icon(Icons.warning_amber_rounded,
+                        color: Colors.redAccent, size: 18)
+                    : null,
                 onTap: () {
                   close();
                   _confirmToolboxCommand(ffi, tool, openTerminal);
@@ -591,6 +602,12 @@ void _confirmToolboxCommand(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(translate(tool[1])),
+          if (tool.length > 3 && tool[3].isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(translate(tool[3]),
+                style: const TextStyle(
+                    color: Colors.redAccent, fontWeight: FontWeight.w600)),
+          ],
           const SizedBox(height: 8),
           SelectableText(tool[2],
               style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
@@ -1505,6 +1522,41 @@ List<TToggleMenu> toolbarPrivacyMode(
   final hasPrivacyModePermission =
       ffiModel.permissions['privacy_mode'] != false;
 
+  // Pixel Desk: watch for blur death (host watchdog clears the reported
+  // state) so secure paste can block, and show the verification proof.
+  PixelPrivacyGuard.watch(id);
+  List<TToggleMenu> pixelStatusMenus() {
+    final impl = privacyModeState.value;
+    if (impl.isEmpty) {
+      if (!PixelPrivacyGuard.blurDied(id)) return [];
+      return [
+        TToggleMenu(
+            value: false,
+            onChanged: null,
+            child: Text(translate(
+                'Blur stopped on client PC - secure paste blocked'))),
+      ];
+    }
+    final isBlur = impl == kPrivacyModeImplBlur ||
+        impl == 'privacy_mode_impl_blur2';
+    return [
+      TToggleMenu(
+          value: true,
+          onChanged: null,
+          child: Text(translate(isBlur
+              ? 'Blur verified on client PC (host checks every second)'
+              : 'Privacy verified on client PC (host checks every second)'))),
+      // Blur 1 (6x) can leave large/zoomed text guessable; card work
+      // belongs on the stronger Blur 2.
+      if (impl == kPrivacyModeImplBlur)
+        TToggleMenu(
+            value: false,
+            onChanged: null,
+            child: Text(
+                translate('For card details, use Blur 2 (stronger)'))),
+    ];
+  }
+
   // Backend revocation already attempts to turn privacy mode off.
   // Still keep this menu when privacy mode is active, so users can turn it off
   // if there is a sync delay, version mismatch, or off attempt failure.
@@ -1536,6 +1588,7 @@ List<TToggleMenu> toolbarPrivacyMode(
                 if (!checkDisplayAllowedForPrivacyMode(targetImplKey, value)) {
                   return;
                 }
+                if (!value) PixelPrivacyGuard.markIntentionalOff(id);
                 final option = 'privacy-mode';
                 toggleFunc(sessionId, option);
               }
@@ -1548,6 +1601,7 @@ List<TToggleMenu> toolbarPrivacyMode(
           as List<dynamic>?;
   if (privacyModeImpls == null) {
     return [
+      ...pixelStatusMenus(),
       getDefaultMenu((sid, opt) async {
         bind.sessionToggleOption(sessionId: sid, value: opt);
         togglePrivacyModeTime = DateTime.now();
@@ -1561,6 +1615,7 @@ List<TToggleMenu> toolbarPrivacyMode(
   if (privacyModeImpls.length == 1) {
     final implKey = (privacyModeImpls[0] as List<dynamic>)[0] as String;
     return [
+      ...pixelStatusMenus(),
       getDefaultMenu((sid, opt) async {
         bind.sessionTogglePrivacyMode(
             sessionId: sid, implKey: implKey, on: privacyModeState.isEmpty);
@@ -1574,7 +1629,9 @@ List<TToggleMenu> toolbarPrivacyMode(
             final implKey = (e as List<dynamic>)[0] as String;
             return privacyModeState.value == implKey;
           }).toList();
-    return visibleImpls.map((e) {
+    return [
+      ...pixelStatusMenus(),
+      ...visibleImpls.map((e) {
       final implKey = (e as List<dynamic>)[0] as String;
       final implName = (e)[1] as String;
       final enabled = !ffiModel.viewOnly &&
@@ -1590,11 +1647,13 @@ List<TToggleMenu> toolbarPrivacyMode(
                     return;
                   }
                   togglePrivacyModeTime = DateTime.now();
+                  if (!value) PixelPrivacyGuard.markIntentionalOff(id);
                   bind.sessionTogglePrivacyMode(
                       sessionId: sessionId, implKey: implKey, on: value);
                 }
               : null);
-    }).toList();
+      }).toList(),
+    ];
   }
 }
 

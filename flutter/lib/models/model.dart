@@ -517,7 +517,7 @@ class FfiModel with ChangeNotifier {
           final ts = DateTime.now().millisecondsSinceEpoch ~/ 1000;
           String? outputFile = await FilePicker.platform.saveFile(
             dialogTitle: '${translate('Save as')}...',
-            fileName: 'screenshot_$ts.png',
+            fileName: 'pixel-screenshot-$ts.png', // no peer/client ID in filename
             allowedExtensions: ['png'],
             type: FileType.custom,
           );

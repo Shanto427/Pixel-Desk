@@ -888,6 +888,35 @@ class _CmControlPanel extends StatelessWidget {
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
+        // Pixel Desk: unmistakable mic-on indicator while a voice call is
+        // live (auto-accept is trusted-controller-only on the host side;
+        // the Stop button below ends the call from this side too).
+        Offstage(
+          offstage: !client.inVoiceCall,
+          child: Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withOpacity(0.12),
+              border: Border.all(color: Colors.redAccent),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.mic, color: Colors.redAccent, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    translate(
+                        'Microphone is ON — Pixel Web can hear you. Tap Stop voice call to end it.'),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         Offstage(
           offstage: !client.inVoiceCall,
           child: Row(

@@ -533,7 +533,10 @@ class _GeneralState extends State<_General> {
   Widget other() {
     final incomingOnly = bind.isIncomingOnly();
     final outgoingOnly = bind.isOutgoingOnly();
-    final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
+    // Pixel Desk: stock RustDesk auto-update is disabled; only the
+    // signed Pixel Desk update flow may install updates.
+    final showAutoUpdate =
+        (isWindows && bind.mainIsInstalled() && !bind.isCustomClient()) ||
     (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
     final children = <Widget>[
       if (!isWeb && isWindows && !incomingOnly)
@@ -1489,12 +1492,14 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         })));
   }
 
-  // Pixel Desk: trusted whitelist. The host stores trusted controller IDs
-  // in the Config option 'pixel-trusted-keys' (JSON map id -> secret hash;
-  // see src/pixel_features.rs), so this must use mainGetOptionSync /
-  // mainSetOption (Config), not the LocalConfig binds. Only IDs are shown,
-  // never the stored hashes. Removing an ID revokes its passwordless
-  // login; it can be trusted again after a password-approved session.
+  // Pixel Desk: client-managed trusted whitelist. There is no preset
+  // or automatically trusted id: only ids the client adds here can ever
+  // connect without a password, and only after enrolling their key on
+  // the next password-approved connection (see src/pixel_features.rs).
+  // Entries live in the Config option 'pixel-trusted-keys' (JSON map
+  // id -> 'pending' | 'ed25519:<public key>'), so this must use
+  // mainGetOptionSync / mainSetOption (Config), not the LocalConfig
+  // binds. Keys themselves are never shown.
   Widget pixelWhitelist() {
     Map<String, dynamic> readEntries() {
       try {
@@ -1507,13 +1512,84 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       return {};
     }
 
-    final ids = readEntries().keys.toList()..sort();
+    Future<void> writeEntries(Map<String, dynamic> entries) async {
+      await bind.mainSetOption(
+          key: 'pixel-trusted-keys', value: jsonEncode(entries));
+      if (mounted) setState(() {});
+    }
+
+    Future<void> addId() async {
+      final controller = TextEditingController();
+      final id = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(translate('Add trusted ID')),
+          content: SizedBox(
+            width: 320,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(translate(
+                  'Only add an ID you know and trust. It will be able to '
+                  'connect without a password after its next '
+                  'password-approved connection.')),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'ID'),
+                onSubmitted: (v) => Navigator.pop(ctx, v),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(translate('Cancel'))),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, controller.text),
+                child: Text(translate('Add'))),
+          ],
+        ),
+      );
+      // Bare id only: strip spaces and any @server suffix.
+      final bare = (id ?? '').replaceAll(' ', '').split('@').first.trim();
+      if (bare.isEmpty) return;
+      if (!RegExp(r'^[A-Za-z0-9_-]{3,64}$').hasMatch(bare)) {
+        showToast(translate('Invalid ID'));
+        return;
+      }
+      // Re-read before writing so a host-side enrollment since this
+      // page built is not clobbered. Never overwrite an existing
+      // entry: re-enrolling a different key is remove + re-add.
+      final entries = readEntries();
+      if (entries.containsKey(bare)) {
+        showToast(translate('This ID is already in the whitelist'));
+        return;
+      }
+      entries[bare] = 'pending';
+      await writeEntries(entries);
+      showToast(translate('Added'));
+    }
+
+    String statusOf(dynamic value) {
+      if (value == 'pending') {
+        return translate(
+            'Pending — activates after the next password-approved '
+            'connection from this ID');
+      }
+      if ('$value'.startsWith('ed25519:')) return translate('Active');
+      return translate('Old entry — remove it and add the ID again');
+    }
+
+    final entries = readEntries();
+    final ids = entries.keys.toList()..sort();
     return _Card(title: 'Whitelist', children: [
       Padding(
         padding: const EdgeInsets.only(left: _kContentHMargin),
         child: Text(
           translate(
-              'Trusted IDs can connect without a password. Remove an ID to revoke it.'),
+              'Trusted IDs can connect without a password. Only IDs you '
+              'add here are trusted; nothing is trusted automatically. '
+              'Remove an ID to revoke it.'),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1526,24 +1602,35 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       else
         ...ids.map((id) => Row(
               children: [
-                Expanded(child: Text(id)),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(id),
+                      Text(statusOf(entries[id]),
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ])),
                 TextButton(
                   onPressed: locked
                       ? null
                       : () async {
                           // Re-read before writing so a host-side update
                           // since this page built is not clobbered.
-                          final entries = readEntries()..remove(id);
-                          await bind.mainSetOption(
-                              key: 'pixel-trusted-keys',
-                              value: jsonEncode(entries));
-                          if (mounted) setState(() {});
+                          final current = readEntries()..remove(id);
+                          await writeEntries(current);
                           showToast(translate('Removed'));
                         },
                   child: Text(translate('Remove')),
                 ),
               ],
             ).marginOnly(left: _kContentHMargin)),
+      Padding(
+        padding: const EdgeInsets.only(left: _kContentHMargin, top: 8),
+        child: ElevatedButton(
+          onPressed: locked ? null : addId,
+          child: Text(translate('Add ID')),
+        ),
+      ),
     ]);
   }
 

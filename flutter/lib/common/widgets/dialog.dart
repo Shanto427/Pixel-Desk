@@ -1435,7 +1435,7 @@ void showRestartRemoteDevice(PeerInfo pi, String id, SessionID sessionId,
                       .paddingOnly(left: 10)),
             ]),
             content: Text(
-                "${translate('Are you sure you want to restart')} \n${pi.username}@${pi.hostname}($id) ?"),
+                "${translate('Are you sure you want to restart')} \n${pi.username}@${pi.hostname}($id) ?\n\n${translate('The client PC will show a 30-second countdown before restarting. Unsaved work on the client PC may be lost — make sure the client has saved everything, or cancel.')}"),
             actions: [
               dialogButton(
                 "Cancel",

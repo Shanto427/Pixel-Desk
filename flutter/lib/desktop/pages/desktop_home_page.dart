@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:auto_size_text/auto_size_text.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:convert' as convert;
@@ -464,9 +465,27 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  // Pixel Desk: automatic update check against GitHub releases.
+  // Pixel Desk: signed automatic update check against GitHub releases.
   // No manual button: checks silently at startup and periodically;
-  // a dialog appears only when an update is available.
+  // a dialog appears only when a *verified* update is available.
+  //
+  // Trust model: the release must carry `update-manifest.json` and
+  // `update-manifest.json.sig` (base64 Ed25519 signature over the exact
+  // manifest bytes). The manifest pins version + installer URL + size +
+  // SHA-256. Signature is verified against the pinned public key below
+  // before any manifest field is trusted; the downloaded installer is
+  // launched only if its size and SHA-256 match the signed manifest.
+  // Downgrades (manifest version <= current, or != release tag) and
+  // unsigned/unverifiable releases are rejected. The stock RustDesk
+  // updater is disabled for Pixel Desk (see desktop_setting_page).
+  //
+  // PLACEHOLDER KEY (2026-12-30): generated for this fix; the private
+  // key exists only outside the repo and MUST be moved to a GitHub
+  // Actions secret + the owner's backup before the first signed
+  // release. If it is lost, rotate this constant in a manually
+  // installed build. Never commit the private key.
+  static const String _pixelUpdatePublicKeyB64 =
+      'cRg4k1vF/X77AVlT6hCNNNHfIMNHin8/+FWrP8twWd4=';
   static bool _pixelUpdateChecked = false;
 
   bool _isNewerVersion(String latest, String current) {
@@ -492,8 +511,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return false;
   }
 
-  // Only ever download an installer from this project's own GitHub
-  // release assets, whatever the API response contains.
+  bool _sameVersion(String a, String b) =>
+      !_isNewerVersion(a, b) && !_isNewerVersion(b, a);
+
+  // Only ever download from this project's own GitHub release assets,
+  // whatever the API/manifest contains.
   bool _isPixelDeskReleaseAssetUrl(String url) {
     final uri = Uri.tryParse(url);
     return uri != null &&
@@ -502,14 +524,125 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         uri.path.startsWith('/Shanto427/Pixel-Desk/releases/download/');
   }
 
+  // --- Ed25519 verification (pure Dart; package:crypto has SHA-512
+  // but no Ed25519, and no Ed25519 package is in pubspec) ---
+  // Checks [S]B == R + [H(R||A||M)]A with S < L, canonical y < q.
+  bool _ed25519Verify(List<int> sig, List<int> msg, List<int> pk) {
+    if (sig.length != 64 || pk.length != 32) return false;
+    final q = (BigInt.one << 255) - BigInt.from(19);
+    final l = (BigInt.one << 252) +
+        BigInt.parse('27742317777372353535851937790883648493');
+    BigInt mod(BigInt x) => x % q;
+    BigInt inv(BigInt x) => x.modPow(q - BigInt.two, q);
+    final d = mod(-BigInt.from(121665) * inv(BigInt.from(121666)));
+    final i2 = BigInt.two.modPow((q - BigInt.one) ~/ BigInt.from(4), q);
+
+    BigInt decodeInt(List<int> bytes) {
+      var v = BigInt.zero;
+      for (var i = bytes.length - 1; i >= 0; i--) {
+        v = (v << 8) | BigInt.from(bytes[i] & 0xff);
+      }
+      return v;
+    }
+
+    // Returns [x, y] or null for a non-canonical / off-curve encoding.
+    List<BigInt>? decodePoint(List<int> bytes) {
+      final y = decodeInt(bytes) & ((BigInt.one << 255) - BigInt.one);
+      if (y >= q) return null;
+      final sign = (bytes[31] >> 7) & 1;
+      final yy = mod(y * y);
+      final xx = mod((yy - BigInt.one) * inv(mod(d * yy + BigInt.one)));
+      var x = xx.modPow((q + BigInt.from(3)) ~/ BigInt.from(8), q);
+      if (mod(x * x - xx) != BigInt.zero) x = mod(x * i2);
+      if (mod(x * x - xx) != BigInt.zero) return null;
+      if ((x & BigInt.one).toInt() != sign) x = q - x;
+      return [x, y];
+    }
+
+    List<BigInt> add(List<BigInt> p, List<BigInt> r) {
+      final t = mod(d * p[0] * r[0] * p[1] * r[1]);
+      return [
+        mod((p[0] * r[1] + r[0] * p[1]) * inv(mod(BigInt.one + t))),
+        mod((p[1] * r[1] + p[0] * r[0]) * inv(mod(BigInt.one - t))),
+      ];
+    }
+
+    List<BigInt> scalarmult(List<BigInt> p, BigInt e) {
+      var result = [BigInt.zero, BigInt.one];
+      var addend = p;
+      var bits = e;
+      while (bits > BigInt.zero) {
+        if ((bits & BigInt.one) == BigInt.one) result = add(result, addend);
+        addend = add(addend, addend);
+        bits = bits >> 1;
+      }
+      return result;
+    }
+
+    try {
+      final rPoint = decodePoint(sig.sublist(0, 32));
+      final aPoint = decodePoint(pk);
+      if (rPoint == null || aPoint == null) return false;
+      final sValue = decodeInt(sig.sublist(32, 64));
+      if (sValue >= l) return false;
+      final by = mod(BigInt.from(4) * inv(BigInt.from(5)));
+      final base = decodePoint(_ed25519EncodeY(by, false));
+      if (base == null) return false;
+      final h = decodeInt(
+              sha512.convert([...sig.sublist(0, 32), ...pk, ...msg]).bytes) %
+          l;
+      final left = scalarmult(base, sValue);
+      final right = add(rPoint, scalarmult(aPoint, h));
+      return left[0] == right[0] && left[1] == right[1];
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Little-endian encoding of y with the x sign bit; used only to
+  // reconstruct the Ed25519 base point (y = 4/5, even x).
+  List<int> _ed25519EncodeY(BigInt y, bool xOdd) {
+    final bytes = List<int>.filled(32, 0);
+    var v = y;
+    for (var i = 0; i < 32; i++) {
+      bytes[i] = (v & BigInt.from(0xff)).toInt();
+      v = v >> 8;
+    }
+    if (xOdd) bytes[31] |= 0x80;
+    return bytes;
+  }
+
+  Future<List<int>?> _fetchUpdateBytes(String url, int maxBytes) async {
+    if (!_isPixelDeskReleaseAssetUrl(url)) return null;
+    final client = HttpClient();
+    try {
+      final request =
+          await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 30));
+      request.headers.set(HttpHeaders.userAgentHeader, 'Pixel Desk');
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) return null;
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        bytes.addAll(chunk);
+        if (bytes.length > maxBytes) return null;
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> _checkForUpdate(BuildContext context,
       {bool silent = false}) async {
     String title = translate('Update');
     String message;
-    String? releaseUrl;
     String? downloadUrl;
     String downloadTag = '';
     int downloadSize = 0;
+    String downloadSha256 = '';
     bool updateAvailable = false;
     final client = HttpClient();
     try {
@@ -535,43 +668,73 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       } else {
         final data = jsonDecode(body);
         final tag = (data is Map ? '${data['tag_name'] ?? ''}' : '').trim();
-        final name = (data is Map ? '${data['name'] ?? ''}' : '').trim();
-        releaseUrl =
-            (data is Map ? '${data['html_url'] ?? ''}' : '').trim();
-        if (releaseUrl.isEmpty) releaseUrl = null;
         if (tag.isNotEmpty && _isNewerVersion(tag, current)) {
-          updateAvailable = true;
-          downloadTag = tag;
-          title = translate('Update available');
-          message = '${translate('A new version is available')}: '
-              '${name.isNotEmpty ? name : tag}\n\n'
-              '${translate('Current version')}: $current\n'
-              '${translate('Latest version')}: $tag';
-          // Pick the Windows installer asset, if the release has one.
+          // A newer tag alone proves nothing: require the signed
+          // manifest before offering any download.
           final assets = data is Map ? data['assets'] : null;
-          if (Platform.isWindows && assets is List) {
-            Map? chosen;
+          String? manifestUrl;
+          String? signatureUrl;
+          if (assets is List) {
             for (final asset in assets) {
               if (asset is! Map) continue;
               final assetName = '${asset['name'] ?? ''}';
               final assetUrl = '${asset['browser_download_url'] ?? ''}';
-              final assetSize = asset['size'];
-              if (!assetName.toLowerCase().endsWith('.exe') ||
-                  !_isPixelDeskReleaseAssetUrl(assetUrl) ||
-                  assetSize is! int ||
-                  assetSize <= 0) {
-                continue;
-              }
-              chosen ??= asset;
-              if (assetName.contains('x86_64')) {
-                chosen = asset;
-                break;
+              if (!_isPixelDeskReleaseAssetUrl(assetUrl)) continue;
+              if (assetName == 'update-manifest.json') manifestUrl = assetUrl;
+              if (assetName == 'update-manifest.json.sig') {
+                signatureUrl = assetUrl;
               }
             }
-            if (chosen != null) {
-              downloadUrl = '${chosen['browser_download_url']}';
-              downloadSize = chosen['size'] as int;
+          }
+          final manifestBytes = manifestUrl == null
+              ? null
+              : await _fetchUpdateBytes(manifestUrl, 64 * 1024);
+          final signatureBytes = signatureUrl == null
+              ? null
+              : await _fetchUpdateBytes(signatureUrl, 4 * 1024);
+          var verified = false;
+          if (manifestBytes != null && signatureBytes != null) {
+            try {
+              final sig = base64Decode(utf8.decode(signatureBytes).trim());
+              final pk = base64Decode(_pixelUpdatePublicKeyB64);
+              if (_ed25519Verify(sig, manifestBytes, pk)) {
+                final manifest = jsonDecode(utf8.decode(manifestBytes));
+                if (manifest is Map) {
+                  final version = '${manifest['version'] ?? ''}'.trim();
+                  final url = '${manifest['url'] ?? ''}'.trim();
+                  final sha = '${manifest['sha256'] ?? ''}'.trim().toLowerCase();
+                  final size = manifest['size'];
+                  // No downgrade, manifest must describe this release,
+                  // installer must be our own release asset.
+                  if (_isNewerVersion(version, current) &&
+                      _sameVersion(version, tag) &&
+                      _isPixelDeskReleaseAssetUrl(url) &&
+                      RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) &&
+                      size is int &&
+                      size > 0) {
+                    verified = true;
+                    downloadUrl = url;
+                    downloadTag = tag;
+                    downloadSize = size;
+                    downloadSha256 = sha;
+                  }
+                }
+              }
+            } catch (_) {
+              verified = false;
             }
+          }
+          if (verified) {
+            updateAvailable = true;
+            title = translate('Update available');
+            message = '${translate('A new version is available')}: $tag\n\n'
+                '${translate('Current version')}: $current\n'
+                '${translate('Latest version')}: $tag';
+          } else {
+            // Fail closed: never offer an unsigned/unverifiable update.
+            message = translate(
+                'An update was found but its signature could not be '
+                'verified, so it was not offered.');
           }
         } else if (tag.isNotEmpty) {
           message = '${translate('You are using the latest version.')}\n\n'
@@ -585,7 +748,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     } finally {
       client.close(force: true);
     }
-    // Startup check: stay silent unless there is an update to offer.
+    // Startup check: stay silent unless a verified update is on offer.
     if (silent && !updateAvailable) return;
     if (!context.mounted) return;
     await showDialog<void>(
@@ -597,21 +760,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: Text(translate('Close'))),
-          if (releaseUrl != null)
-            TextButton(
-              onPressed: () async {
-                await launchUrl(Uri.parse(releaseUrl!));
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: Text(translate('Open release page')),
-            ),
           if (downloadUrl != null)
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(ctx);
                 if (context.mounted) {
-                  _downloadAndLaunchUpdate(
-                      context, downloadUrl!, downloadTag, downloadSize);
+                  _downloadAndLaunchUpdate(context, downloadUrl!,
+                      downloadTag, downloadSize, downloadSha256);
                 }
               },
               child: Text(translate('Download & install')),
@@ -621,13 +776,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  // Downloads the release installer to the temp folder with a progress
-  // dialog, verifies its size, then launches it. Only reached from the
-  // user's "Download & install" click; the installer itself still shows
-  // its normal UI, so nothing installs silently in this build.
+  // Downloads the signed-manifest installer to the temp folder with a
+  // progress dialog, verifies size + SHA-256 against the signed
+  // manifest, and only then launches it. Any mismatch deletes the
+  // file and nothing runs.
   Future<void> _downloadAndLaunchUpdate(BuildContext context, String url,
-      String tag, int expectedSize) async {
-    if (!_isPixelDeskReleaseAssetUrl(url) || expectedSize <= 0) return;
+      String tag, int expectedSize, String expectedSha256) async {
+    if (!_isPixelDeskReleaseAssetUrl(url) ||
+        expectedSize <= 0 ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedSha256)) {
+      return;
+    }
     double? progress;
     String? error;
     bool started = false;
@@ -658,10 +817,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     : expectedSize;
                 var received = 0;
                 var shownPercent = -1;
+                final digestSink = _PixelDigestSink();
+                final hashInput = sha256.startChunkedConversion(digestSink);
                 final sink = file.openWrite();
                 try {
                   await for (final chunk in response) {
                     sink.add(chunk);
+                    hashInput.add(chunk);
                     received += chunk.length;
                     if (total > 0) {
                       final percent = received * 100 ~/ total;
@@ -673,11 +835,15 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   }
                 } finally {
                   await sink.close();
+                  hashInput.close();
                 }
-                if (received <= 0 || received != expectedSize) {
+                final actualSha256 = digestSink.value?.toString() ?? '';
+                if (received != expectedSize ||
+                    actualSha256 != expectedSha256) {
                   await file.delete().catchError((_) => file);
-                  throw Exception(
-                      '${translate('Download failed')} ($received/$expectedSize)');
+                  throw Exception(translate(
+                      'Update verification failed. The downloaded file '
+                      'was deleted and not run.'));
                 }
                 await Process.start(file.path, [],
                     mode: ProcessStartMode.detached);
@@ -930,32 +1096,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         await rustDeskWinManager.closeAllSubWindows();
         await start_service(true);
       });
-    }
-    if (!bind.isCustomClient() &&
-        updateUrl.isNotEmpty &&
-        !isCardClosed &&
-        bind.mainUriPrefixSync().contains('rustdesk')) {
-      final isToUpdate = (isWindows || isMacOS) && bind.mainIsInstalled();
-      String btnText = isToUpdate ? 'Update' : 'Download';
-      GestureTapCallback onPressed = () async {
-        final Uri url = Uri.parse('https://rustdesk.com/download');
-        await launchUrl(url);
-      };
-      if (isToUpdate) {
-        onPressed = () {
-          handleUpdate(updateUrl);
-        };
-      }
-      return buildInstallCard(
-          "Status",
-          "${translate("new-version-of-{${bind.mainGetAppNameSync()}}-tip")} (${bind.mainGetNewVersion()}).",
-          btnText,
-          onPressed,
-          closeButton: true,
-          help: isToUpdate ? 'Changelog' : null,
-          link: isToUpdate
-              ? 'https://github.com/rustdesk/rustdesk/releases/tag/${bind.mainGetNewVersion()}'
-              : null);
     }
     if (systemError.isNotEmpty) {
       return buildInstallCard("", systemError, "", () {});
@@ -1654,4 +1794,14 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       onCancel: close,
     );
   });
+}
+
+
+// Collects the single Digest from a chunked hash conversion.
+class _PixelDigestSink implements Sink<Digest> {
+  Digest? value;
+  @override
+  void add(Digest data) => value = data;
+  @override
+  void close() {}
 }
