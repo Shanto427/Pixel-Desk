@@ -156,11 +156,14 @@ fn verify_trust_signature(
         return false;
     }
     let _ = hbb_common::sodiumoxide::init();
-    sign::verify_detached(
-        &Signature(sig),
-        &trust_message(host_id, peer_id, ts, nonce),
-        &PublicKey(pk),
-    )
+    match Signature::from_bytes(&sig) {
+        Ok(signature) => sign::verify_detached(
+            &signature,
+            &trust_message(host_id, peer_id, ts, nonce),
+            &PublicKey(pk),
+        ),
+        Err(_) => false,
+    }
 }
 
 fn record_trust_nonce(peer_id: &str, nonce: &str, now: i64) -> bool {
@@ -292,6 +295,7 @@ fn dpapi_crypt(data: &[u8], protect: bool) -> Option<Vec<u8>> {
             data_out: *mut DataBlob,
         ) -> i32;
     }
+    #[link(name = "kernel32")]
     extern "system" {
         fn LocalFree(mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     }
@@ -435,7 +439,7 @@ pub fn controller_trust_marker(peer_id: &str) -> Option<String> {
     );
     Some(format!(
         "v2.{ts}.{nonce}.{}.{}",
-        STANDARD.encode(sig.0),
+        STANDARD.encode(sig.to_bytes()),
         STANDARD.encode(pk)
     ))
 }
@@ -643,11 +647,11 @@ mod tests {
             &sk,
         );
         assert!(verify_trust_signature(
-            "111222333", "444555666", pk.0, now, &nonce, sig.0, now
+            "111222333", "444555666", pk.0, now, &nonce, sig.to_bytes(), now
         ));
         // Wrong host binding and stale timestamps fail.
         assert!(!verify_trust_signature(
-            "999888777", "444555666", pk.0, now, &nonce, sig.0, now
+            "999888777", "444555666", pk.0, now, &nonce, sig.to_bytes(), now
         ));
         assert!(!verify_trust_signature(
             "111222333",
@@ -655,7 +659,7 @@ mod tests {
             pk.0,
             now,
             &nonce,
-            sig.0,
+            sig.to_bytes(),
             now + TRUST_TS_WINDOW_SECS + 1
         ));
         assert!(record_trust_nonce("444555666", &nonce, now));
